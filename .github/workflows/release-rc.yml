@@ -98,7 +98,7 @@ jobs:
       needs.preflight.result == 'success' &&
       (needs.preflight.outputs.deploy_needed == 'false' ||
        needs.await-prod-deploy.result == 'success')
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 60
     environment: testflight
 
@@ -107,6 +107,16 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ inputs.tag || github.ref_name }}
+
+      - name: Verify App Store iOS SDK
+        run: |
+          xcodebuild -version
+          sdk_version=$(xcrun --sdk iphoneos --show-sdk-version)
+          echo "iOS SDK: $sdk_version"
+          if ! [[ "${sdk_version%%.*}" -ge 27 ]]; then
+            echo "::error::App Store builds require the iOS 27 SDK or later."
+            exit 1
+          fi
 
       - name: Install tools
         run: bash scripts/install-ci-tools.sh xcodegen
