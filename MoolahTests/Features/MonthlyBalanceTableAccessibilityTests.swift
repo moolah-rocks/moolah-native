@@ -3,6 +3,7 @@ import Testing
 
 @testable import Moolah
 
+@MainActor
 struct MonthlyBalanceTableAccessibilityTests {
   @Test("A closed month announces both changes and closing balances")
   func closedMonthAnnouncesChangesAndClosingBalances() {
