@@ -121,7 +121,7 @@ struct MonthlyBalanceTableCard: View {
   private func changeCell(_ change: InstrumentAmount?, cumulative: InstrumentAmount?) -> some View {
     VStack(alignment: .trailing, spacing: 2) {
       changeAmount(change, font: .body)
-      changeAmount(cumulative, font: .caption, colorOverride: .secondary)
+      changeAmount(cumulative, font: .caption)
     }
     .lineLimit(1)
     .minimumScaleFactor(0.8)
@@ -131,7 +131,7 @@ struct MonthlyBalanceTableCard: View {
   private func balanceCell(_ amount: InstrumentAmount?) -> some View {
     Group {
       if let amount {
-        InstrumentAmountView(amount: amount, font: .body, colorOverride: .primary)
+        InstrumentAmountView(amount: amount, font: .body)
       } else {
         Text("—").font(.body).foregroundStyle(.secondary)
       }
@@ -200,12 +200,9 @@ struct MonthlyBalanceTableCard: View {
   }
 
   @ViewBuilder
-  private func changeAmount(
-    _ amount: InstrumentAmount?, font: Font, colorOverride: Color? = nil
-  ) -> some View {
+  private func changeAmount(_ amount: InstrumentAmount?, font: Font) -> some View {
     if let amount {
-      InstrumentAmountView(
-        amount: amount, font: font, colorOverride: colorOverride, showsPositiveSign: true)
+      InstrumentAmountView(amount: amount, font: font, showsPositiveSign: true)
     } else {
       Text("—").font(font).foregroundStyle(.secondary)
     }
