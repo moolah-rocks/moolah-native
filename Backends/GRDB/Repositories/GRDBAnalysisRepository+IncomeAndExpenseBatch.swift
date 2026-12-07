@@ -36,6 +36,7 @@ extension GRDBAnalysisRepository {
   struct IncomeExpenseRowPlan {
     let row: IncomeAndExpenseRow
     let day: Date
+    let instrument: Instrument
     let tags: [IncomeExpenseColumn]
   }
 
@@ -86,10 +87,53 @@ extension GRDBAnalysisRepository {
             target: profileInstrument,
             date: day))
       }
-      parsedRows.append(IncomeExpenseRowPlan(row: row, day: day, tags: tags))
+      parsedRows.append(
+        IncomeExpenseRowPlan(row: row, day: day, instrument: instrument, tags: tags))
     }
     return IncomeAndExpensePlan(
       parsedRows: parsedRows, requests: requests, unparseableDays: unparseableDays)
+  }
+
+  static func planInvestmentTransfers(
+    _ plan: IncomeAndExpensePlan, target: Instrument
+  ) -> [BatchConversionRequest] {
+    plan.parsedRows.compactMap { row in
+      guard row.row.investmentTransferQty != 0 else { return nil }
+      return BatchConversionRequest(
+        amount: InstrumentAmount(
+          storageValue: row.row.investmentTransferQty, instrument: row.instrument),
+        target: target,
+        date: row.day)
+    }
+  }
+
+  static func foldInvestmentTransfers(
+    _ requests: [BatchConversionRequest],
+    outcomes: ArraySlice<BatchConversionOutcome>,
+    monthEnd: Int,
+    handlers: IncomeAndExpenseHandlers
+  ) throws -> [String: MonthlyBalanceChange.InvestmentTransfers] {
+    var totals: [String: MonthlyBalanceChange.InvestmentTransfers] = [:]
+    for (request, outcome) in zip(requests, outcomes) {
+      let month = Self.financialMonth(for: request.date, monthEnd: monthEnd)
+      switch outcome {
+      case .value(let amount):
+        switch totals[month] {
+        case .unavailable: continue
+        case .total(let current): totals[month] = .total(current + amount)
+        case nil: totals[month] = .total(amount)
+        }
+      case .knownZero:
+        continue
+      case .failure(let error):
+        let context = IncomeAndExpenseFailureContext(
+          day: request.date.ISO8601Format(), instrumentId: request.amount.instrument.id)
+        handlers.handleConversionFailure(error, context)
+        guard ConversionFailureClassifier.canRepresentAsUnavailableData(error) else { throw error }
+        totals[month] = .unavailable
+      }
+    }
+    return totals
   }
 
   /// Reassemble one row's `ConvertedRowSums` from its `(column, outcome)`
@@ -101,7 +145,7 @@ extension GRDBAnalysisRepository {
   /// (issue #790).
   static func assembleConvertedRowSums(
     tags: [IncomeExpenseColumn],
-    outcomes: [BatchConversionOutcome],
+    outcomes: ArraySlice<BatchConversionOutcome>,
     day: Date,
     profileInstrument: Instrument
   ) throws -> ConvertedRowSums {

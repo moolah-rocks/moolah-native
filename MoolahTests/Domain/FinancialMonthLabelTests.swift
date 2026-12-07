@@ -3,24 +3,7 @@ import Testing
 
 @testable import Moolah
 
-/// Tests the label shown for a Monthly Income & Expense row. A financial
-/// month with a non-month-end cutoff spans two calendar months, so when the
-/// row's transactions straddle a month boundary the label names both.
-@Suite("MonthlyIncomeExpense month label")
-struct MonthlyIncomeExpenseMonthLabelTests {
-  private func month(start: Date, end: Date) -> MonthlyIncomeExpense {
-    MonthlyIncomeExpense(
-      month: "202605",
-      start: start,
-      end: end,
-      income: .zero(instrument: .AUD),
-      expense: .zero(instrument: .AUD),
-      profit: .zero(instrument: .AUD),
-      investmentIncome: .zero(instrument: .AUD),
-      investmentExpense: .zero(instrument: .AUD),
-      investmentProfit: .zero(instrument: .AUD))
-  }
-
+struct FinancialMonthLabelTests {
   /// UTC-pinned abbreviated month name — the same anchoring the label must
   /// use, so assertions stay locale-agnostic (no hard-coded "Apr"/"May").
   private func utcMonthAbbrev(_ date: Date) -> String {
@@ -40,7 +23,7 @@ struct MonthlyIncomeExpenseMonthLabelTests {
     let start = try utcDate(2026, 5, 3)
     let end = try utcDate(2026, 5, 20)
 
-    let label = month(start: start, end: end).monthLabel
+    let label = FinancialMonth.displayLabel(from: start, through: end)
 
     #expect(!label.contains("–"))
     #expect(label.contains(utcMonthAbbrev(start)))
@@ -52,7 +35,7 @@ struct MonthlyIncomeExpenseMonthLabelTests {
     let start = try utcDate(2026, 4, 22)
     let end = try utcDate(2026, 5, 10)
 
-    let label = month(start: start, end: end).monthLabel
+    let label = FinancialMonth.displayLabel(from: start, through: end)
 
     #expect(label.contains("–"), "range label should join the two month names")
     #expect(label.contains(utcMonthAbbrev(start)))  // April
@@ -66,7 +49,7 @@ struct MonthlyIncomeExpenseMonthLabelTests {
     let start = try utcDate(2025, 12, 25)
     let end = try utcDate(2026, 1, 10)
 
-    let label = month(start: start, end: end).monthLabel
+    let label = FinancialMonth.displayLabel(from: start, through: end)
 
     #expect(label.contains("–"))
     #expect(label.contains("2025"))
@@ -79,7 +62,7 @@ struct MonthlyIncomeExpenseMonthLabelTests {
     // formatter would show in a negative-UTC zone).
     let mayFirst = try utcDate(2026, 5, 1)
 
-    let label = month(start: mayFirst, end: mayFirst).monthLabel
+    let label = FinancialMonth.displayLabel(from: mayFirst, through: mayFirst)
 
     #expect(label.contains(utcMonthAbbrev(mayFirst)))
     #expect(!label.contains("–"))

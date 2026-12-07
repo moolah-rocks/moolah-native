@@ -109,7 +109,7 @@ extension GRDBAnalysisRepository {
   /// Returns the seeded book directly — pre-`after` deltas are not
   /// emitted as `DailyBalance` rows, so there's no per-day walk on the
   /// seed step.
-  private static func seedPriorBook(
+  static func seedPriorBook(
     accountRows: [DailyBalanceAccountRow],
     earmarkRows: [DailyBalanceEarmarkRow],
     context: DailyBalancesAssemblyContext
@@ -317,7 +317,7 @@ extension GRDBAnalysisRepository {
   /// `earmarks`. Saved/spent earmark dictionaries are not touched
   /// — `PositionBook.dailyBalance(...)` reads only `earmarks` for the
   /// `earmarked` sum, so writing them would be wasted work.
-  private static func applyDailyDeltas(
+  static func applyDailyDeltas(
     accountRows: [DailyBalanceAccountRow],
     earmarkRows: [DailyBalanceEarmarkRow],
     context: DailyBalancesAssemblyContext,

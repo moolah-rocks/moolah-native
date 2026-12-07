@@ -51,6 +51,49 @@ struct GRDBIncomeAndExpenseAssembleTests {
     return .init(rows: rows, instrumentMap: instrumentMap)
   }
 
+  @Test("Posted and reserve-adjusted flows share a conversion batch")
+  func sharesConversionBatch() async throws {
+    let aggregation = makeAggregation()
+    let conversion = FakeConversionService.passthrough
+    _ = try await GRDBAnalysisRepository.assembleMonthlyFlows(
+      aggregation: .init(reserveAdjusted: aggregation, posted: aggregation),
+      profileInstrument: .defaultTestInstrument,
+      conversionService: conversion,
+      monthEnd: 25,
+      handlers: .init(handleUnparseableDay: { _ in }, handleConversionFailure: { _, _ in }))
+
+    #expect(conversion.recordedBatches.map(\.count) == [6])
+  }
+
+  @Test("A missing transfer rate leaves posted income and expenses available")
+  func unavailableInvestmentTransferKeepsPostedFlows() async throws {
+    let usd = Instrument.fiat(code: "USD")
+    let posted = GRDBAnalysisRepository.IncomeAndExpenseAggregation(
+      rows: [
+        .init(
+          day: "2025-01-15", instrumentId: usd.id, incomeQty: 100_000_000, expenseQty: 0,
+          investmentIncomeQty: 0, investmentExpenseQty: 0, investmentTransferQty: -200_000_000)
+      ],
+      instrumentMap: [usd.id: usd])
+    let conversion = FakeConversionService { request, _ in
+      if request.quantity < 0 {
+        return .failure(ConversionError.unsupportedConversion(from: "USD", to: "AUD"))
+      }
+      return .success(.value(InstrumentAmount(quantity: request.quantity, instrument: request.to)))
+    }
+    let result = try await GRDBAnalysisRepository.assembleMonthlyFlows(
+      aggregation: .init(reserveAdjusted: .init(rows: [], instrumentMap: [:]), posted: posted),
+      profileInstrument: .defaultTestInstrument,
+      conversionService: conversion,
+      monthEnd: 25,
+      handlers: .init(handleUnparseableDay: { _ in }, handleConversionFailure: { _, _ in }))
+
+    let month = try #require(result.posted.first)
+    #expect(!month.hasUnavailableData)
+    #expect(month.income.quantity == 1)
+    #expect(result.investmentTransfers == [month.month: .unavailable])
+  }
+
   private struct CallbackError: Error, Equatable {
     let index: Int
   }

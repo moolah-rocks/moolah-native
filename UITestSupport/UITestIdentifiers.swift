@@ -16,17 +16,6 @@ public enum UITestIdentifiers {
   // `UITestIdentifiers+Sidebar.swift`; the `TransactionList` namespace
   // lives in `UITestIdentifiers+TransactionList.swift`.
 
-  // MARK: - IncomeExpenseTable
-
-  public enum IncomeExpenseTable {
-    /// Tappable row of the Monthly Income & Expense table, keyed by the
-    /// financial-month "YYYYMM" string. Tapping drills into that month's
-    /// transactions.
-    public static func row(_ month: String) -> String {
-      "incomeexpensetable.row.\(month)"
-    }
-  }
-
   // The `TransferDetection` namespace lives in
   // `UITestIdentifiers+TransferDetection.swift`.
 

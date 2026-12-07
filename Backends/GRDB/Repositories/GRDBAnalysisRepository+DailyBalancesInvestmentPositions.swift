@@ -11,16 +11,15 @@ import GRDB
 ///
 extension GRDBAnalysisRepository {
 
+  static let investmentAccountIdsSQL: SQL = """
+    SELECT id FROM account WHERE type IN \(investmentAccountTypes)
+    """
+
   /// Loads every investment-like account id. Persisted valuation mode is
   /// intentionally ignored: every account in this bucket uses the position
   /// fold at runtime.
   static func fetchInvestmentAccountIds(database: Database) throws -> Set<UUID> {
-    let rows = try Row.fetchAll(
-      database,
-      sql: """
-        SELECT id FROM account
-        WHERE type IN (\(GRDBAnalysisRepository.investmentLikeTypesSQLList))
-        """)
+    let rows = try SQLRequest<Row>(literal: investmentAccountIdsSQL).fetchAll(database)
     var ids = Set<UUID>()
     ids.reserveCapacity(rows.count)
     for row in rows {

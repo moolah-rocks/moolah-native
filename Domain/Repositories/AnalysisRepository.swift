@@ -107,15 +107,32 @@ protocol AnalysisRepository: Sendable {
     type: TransactionType
   ) async throws -> [TaxIncomeExpenseDetailRow]
 
-  /// Load all analysis data in a single batch, avoiding redundant fetches.
-  ///
-  /// Backends that compute locally (CloudKit/SwiftData) should override this to fetch
-  /// shared data once. The default implementation calls the three individual methods.
+  /// Load the graph, category totals, reserve-adjusted flows and posted
+  /// monthly cash flow used by Analysis.
   func loadAll(
     historyAfter: Date?,
     forecastUntil: Date?,
     monthEnd: Int
   ) async throws -> AnalysisData
+
+  /// Publish financial-month balances while the detailed chart history loads.
+  func loadAll(
+    historyAfter: Date?,
+    forecastUntil: Date?,
+    monthEnd: Int,
+    onMonthlyBalanceChanges: @MainActor @Sendable (MonthlyCashFlow) -> Void
+  ) async throws -> AnalysisData
+}
+
+extension AnalysisRepository {
+  func loadAll(
+    historyAfter: Date?,
+    forecastUntil: Date?,
+    monthEnd: Int,
+    onMonthlyBalanceChanges: @MainActor @Sendable (MonthlyCashFlow) -> Void
+  ) async throws -> AnalysisData {
+    try await loadAll(historyAfter: historyAfter, forecastUntil: forecastUntil, monthEnd: monthEnd)
+  }
 }
 
 /// Result of loading all analysis data in a single batch.
@@ -123,7 +140,17 @@ protocol AnalysisRepository: Sendable {
 struct AnalysisData: Sendable {
   let dailyBalances: [DailyBalance]
   let expenseBreakdown: [ExpenseBreakdown]
+  /// Flows adjusted for earmark movements, used by insights and automation.
   let incomeAndExpense: [MonthlyIncomeExpense]
+  let monthlyCashFlow: MonthlyCashFlow
+}
+
+/// Posted flows and priced closing balances for the monthly Analysis table.
+struct MonthlyCashFlow: Sendable {
+  var postedFlows: [MonthlyIncomeExpense] = []
+  var balanceChanges: [MonthlyBalanceChange] = []
+
+  var isEmpty: Bool { postedFlows.isEmpty && balanceChanges.isEmpty }
 }
 
 /// Result of `fetchCategoryBalances`: per-category totals for one transaction type, plus the
@@ -217,19 +244,4 @@ extension AnalysisRepository {
     )
   }
 
-  func loadAll(
-    historyAfter: Date?,
-    forecastUntil: Date?,
-    monthEnd: Int
-  ) async throws -> AnalysisData {
-    async let balances = fetchDailyBalances(after: historyAfter, forecastUntil: forecastUntil)
-    async let breakdown = fetchExpenseBreakdown(monthEnd: monthEnd, after: historyAfter)
-    async let income = fetchIncomeAndExpense(monthEnd: monthEnd, after: historyAfter)
-
-    return try await AnalysisData(
-      dailyBalances: balances,
-      expenseBreakdown: breakdown,
-      incomeAndExpense: income
-    )
-  }
 }

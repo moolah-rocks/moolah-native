@@ -48,8 +48,7 @@ final class GRDBAnalysisRepository: AnalysisRepository, @unchecked Sendable {
   // private helpers (`convertRowSums`, `makeEmptyMonthBucket`,
   // `applyConvertedRow`, `flattenIncomeAndExpenseBuckets`).
   //
-  // `+IncomeAndExpenseAggregation.swift` — `fetchIncomeAndExpenseAggregation`,
-  // `mapAggregationRow`, and file-private `incomeAndExpenseAggregationSQL`.
+  // `+IncomeAndExpenseAggregation.swift` — the monthly flow read and query.
   //
   // `+TaxIncomeExpense.swift` — tax aggregation types, summary SQL, row
   // mapping, conversion planning, and summary assembly.
@@ -95,8 +94,8 @@ final class GRDBAnalysisRepository: AnalysisRepository, @unchecked Sendable {
   // pull them through the call site rather than reaching into
   // `private` storage from another file.
   private let database: any DatabaseWriter
-  private let instrument: Instrument
-  private let conversionService: any InstrumentConversionService
+  let instrument: Instrument
+  let conversionService: any InstrumentConversionService
   /// Resolves the `[String: Instrument]` lookup table from the
   /// canonical instrument registry. Fetched once per aggregation
   /// *before* the per-profile `database.read` snapshot opens — the
@@ -126,38 +125,30 @@ final class GRDBAnalysisRepository: AnalysisRepository, @unchecked Sendable {
 
   // MARK: - AnalysisRepository conformance
 
-  func loadAll(
-    historyAfter: Date?,
-    forecastUntil: Date?,
-    monthEnd: Int
-  ) async throws -> AnalysisData {
-    async let balances = fetchDailyBalances(
-      after: historyAfter, forecastUntil: forecastUntil)
-    async let breakdown = fetchExpenseBreakdown(monthEnd: monthEnd, after: historyAfter)
-    async let income = fetchIncomeAndExpense(monthEnd: monthEnd, after: historyAfter)
-
-    return try await AnalysisData(
-      dailyBalances: balances,
-      expenseBreakdown: breakdown,
-      incomeAndExpense: income)
-  }
-
   func fetchDailyBalances(
     after: Date?,
     forecastUntil: Date?
   ) async throws -> [DailyBalance] {
-    // Resolve the instrument lookup table before opening the
-    // per-profile snapshot: the canonical registry is a separate
-    // database, so the map cannot be joined into this transaction.
-    // Instrument identity is immutable lookup data — a read not atomic
-    // with the aggregation snapshot is safe and intended. Mirrors
-    // `GRDBTransactionRepository.fetchAll(filter:)`.
+    let input = try await balanceAggregation(after: after, forecastUntil: forecastUntil)
+    return try await assembleBalanceHistory(input)
+  }
+
+  func balanceAggregation(
+    after: Date?,
+    forecastUntil: Date?
+  ) async throws -> DailyBalancesAggregation {
+    // The shared instrument index lives outside the profile database.
     let instruments = try await instrumentResolver.instrumentMap()
-    let aggregation = try await Self.fetchDailyBalancesAggregation(
+    return try await Self.fetchDailyBalancesAggregation(
       database: database,
       instruments: instruments,
       after: after,
       forecastUntil: forecastUntil)
+  }
+
+  func assembleBalanceHistory(_ aggregation: DailyBalancesAggregation) async throws
+    -> [DailyBalance]
+  {
     let logger = self.logger
     let failures = AnalysisConversionFailureCollector()
     defer { logConversionFailures(failures, operation: "fetchDailyBalances") }
@@ -214,11 +205,37 @@ final class GRDBAnalysisRepository: AnalysisRepository, @unchecked Sendable {
     monthEnd: Int,
     after: Date?
   ) async throws -> [MonthlyIncomeExpense] {
-    // Hoisted ahead of the snapshot for the same cross-database reason
-    // as `fetchDailyBalances(after:forecastUntil:)`.
     let instruments = try await instrumentResolver.instrumentMap()
-    let aggregation = try await Self.fetchIncomeAndExpenseAggregation(
-      database: database, instruments: instruments, after: after)
+    let aggregation = try await database.read { database in
+      try Self.readIncomeAndExpenseAggregation(
+        database: database, instruments: instruments, after: after, postedThrough: nil)
+    }
+    return try await assembleMonthlyFlowTotals(aggregation, monthEnd: monthEnd).reserveAdjusted
+  }
+
+  /// Read the ledger inputs for the monthly balance explanations together.
+  func monthlyBalanceInputs(
+    window: MonthlyClosingWindow, forecastUntil: Date?
+  ) async throws -> (balances: DailyBalancesAggregation, flows: MonthlyFlowAggregation) {
+    let instruments = try await instrumentResolver.instrumentMap()
+    return try await database.read { database in
+      let balances = try Self.readDailyBalancesAggregation(
+        database: database,
+        instruments: instruments,
+        after: window.historyAfter,
+        forecastUntil: forecastUntil)
+      let flows = try Self.readIncomeAndExpenseAggregation(
+        database: database,
+        instruments: instruments,
+        after: window.historyAfter,
+        postedThrough: window.today)
+      return (balances, flows)
+    }
+  }
+
+  func assembleMonthlyFlowTotals(
+    _ aggregation: MonthlyFlowAggregation, monthEnd: Int
+  ) async throws -> MonthlyFlowTotals {
     let logger = self.logger
     let failures = AnalysisConversionFailureCollector()
     defer { logConversionFailures(failures, operation: "fetchIncomeAndExpense") }
@@ -231,7 +248,7 @@ final class GRDBAnalysisRepository: AnalysisRepository, @unchecked Sendable {
         failures.record(
           error, instrumentId: context.instrumentId, context: "day=\(context.day)")
       })
-    return try await Self.assembleIncomeAndExpense(
+    return try await Self.assembleMonthlyFlows(
       aggregation: aggregation,
       profileInstrument: instrument,
       conversionService: conversionService,
@@ -354,7 +371,7 @@ final class GRDBAnalysisRepository: AnalysisRepository, @unchecked Sendable {
 }
 
 extension GRDBAnalysisRepository {
-  private func logConversionFailures(
+  func logConversionFailures(
     _ collector: AnalysisConversionFailureCollector,
     operation: String
   ) {

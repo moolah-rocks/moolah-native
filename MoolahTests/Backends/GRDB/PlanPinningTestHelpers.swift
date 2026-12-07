@@ -36,8 +36,12 @@ enum PlanPinningTestHelpers {
   static func planDetail(
     _ database: DatabaseQueue, query: String, arguments: StatementArguments = []
   ) throws -> String {
+    try planDetail(database, literal: "\(sql: query, arguments: arguments)")
+  }
+
+  static func planDetail(_ database: DatabaseQueue, literal: SQL) throws -> String {
     try database.read { database in
-      let planSQL: SQL = "EXPLAIN QUERY PLAN \(sql: query, arguments: arguments)"
+      let planSQL: SQL = "EXPLAIN QUERY PLAN \(literal)"
       let rows = try SQLRequest<Row>(literal: planSQL).fetchAll(database)
       return rows.compactMap { $0["detail"] as String? }.joined(separator: "; ")
     }

@@ -38,7 +38,8 @@ actor GatedCountingAnalysisRepository: AnalysisRepository {
       await fetchRelease.wait()
     }
     return AnalysisData(
-      dailyBalances: cannedBalances, expenseBreakdown: [], incomeAndExpense: [])
+      dailyBalances: cannedBalances, expenseBreakdown: [], incomeAndExpense: [],
+      monthlyCashFlow: MonthlyCashFlow())
   }
 
   func fetchDailyBalances(after: Date?, forecastUntil: Date?) async throws -> [DailyBalance] {

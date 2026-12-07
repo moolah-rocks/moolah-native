@@ -20,7 +20,7 @@ extension GRDBAccountRepository {
     database: Database,
     instruments: [String: Instrument]
   ) throws -> [UUID: [Position]] {
-    let sql = """
+    let query: SQL = """
       SELECT leg.account_id     AS account_id,
              leg.instrument_id  AS instrument_id,
              SUM(leg.quantity)  AS quantity
@@ -31,7 +31,7 @@ extension GRDBAccountRepository {
       GROUP BY leg.account_id, leg.instrument_id
       HAVING SUM(leg.quantity) <> 0
       """
-    let rows = try Row.fetchAll(database, sql: sql)
+    let rows = try SQLRequest<Row>(literal: query).fetchAll(database)
     var result: [UUID: [Position]] = [:]
     for row in rows {
       guard let accountId: UUID = row["account_id"] else { continue }
@@ -56,17 +56,17 @@ extension GRDBAccountRepository {
     instruments: [String: Instrument],
     accountId: UUID
   ) throws -> [Position] {
-    let sql = """
+    let query: SQL = """
       SELECT leg.instrument_id AS instrument_id,
              SUM(leg.quantity) AS quantity
       FROM transaction_leg AS leg
       JOIN "transaction" AS txn ON leg.transaction_id = txn.id
       WHERE txn.recur_period IS NULL
-        AND leg.account_id = ?
+        AND leg.account_id = \(accountId)
       GROUP BY leg.instrument_id
       HAVING SUM(leg.quantity) <> 0
       """
-    let rows = try Row.fetchAll(database, sql: sql, arguments: [accountId])
+    let rows = try SQLRequest<Row>(literal: query).fetchAll(database)
     var positions: [Position] = []
     for row in rows {
       guard let instrumentId: String = row["instrument_id"] else { continue }

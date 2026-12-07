@@ -11,6 +11,7 @@ final class AnalysisStore {
   private(set) var dailyBalances: [DailyBalance] = []
   private(set) var expenseBreakdown: [ExpenseBreakdown] = []
   private(set) var incomeAndExpense: [MonthlyIncomeExpense] = []
+  private(set) var monthlyCashFlow = MonthlyCashFlow()
   private(set) var isLoading = false
   private(set) var error: Error?
 
@@ -21,9 +22,7 @@ final class AnalysisStore {
   /// reaches further back than the cache triggers a new load.
   private var cachedLoadMonths: Int?
   private var cachedForecastMonths: Int?
-  private var hasCachedData: Bool {
-    cachedLoadMonths != nil && !dailyBalances.isEmpty
-  }
+  var isLoadingInitialHistory: Bool { isLoading && cachedLoadMonths == nil }
 
   /// Timestamp of the last successful `loadAll()`. Used by `refreshIfStale` to
   /// avoid reloading when data was recently fetched (e.g. the app briefly
@@ -321,18 +320,14 @@ final class AnalysisStore {
     monthEnd = Calendar.current.component(.day, from: Date())
     error = nil
 
-    // Load the larger of the user's display window and the insight floor.
     let requestedLoadMonths = Self.effectiveLoadMonths(
       historyMonths: historyMonths, floorMonths: Self.insightHistoryFloorMonths)
-    // Capture the forecast window before any suspension so the cache stamp agrees
-    // with the data we actually fetch, even if the user changes it mid-load.
+    // Capture the forecast window so the cache stamp matches this load.
     let requestedForecastMonths = forecastMonths
 
-    // Refetch only when the request reaches further back than the cache, the
-    // forecast window changed, or nothing is loaded yet. Narrowing the display
-    // filter needs no fetch — `displayed*` re-clips the cached data.
+    let hasResult = !dailyBalances.isEmpty || !monthlyCashFlow.isEmpty
     let needsLoad =
-      !hasCachedData
+      cachedLoadMonths == nil || !hasResult
       || requestedForecastMonths != cachedForecastMonths
       || requestedLoadMonths > (cachedLoadMonths ?? 0)
     // A rate tick (`force == true`) bypasses the cache guard: a background
@@ -346,11 +341,12 @@ final class AnalysisStore {
     defer { isLoading = false }
 
     let growing = requestedLoadMonths > (cachedLoadMonths ?? 0)
-    if growing {
-      // Dropping stale narrower data so the spinner shows while we widen.
+    if growing || !hasResult {
+      cachedLoadMonths = nil
       dailyBalances = []
       expenseBreakdown = []
       incomeAndExpense = []
+      monthlyCashFlow = MonthlyCashFlow()
     }
 
     do {
@@ -362,7 +358,10 @@ final class AnalysisStore {
         historyAfter: after,
         forecastUntil: forecastUntil,
         monthEnd: monthEnd
-      )
+      ) { [weak self] cashFlow in
+        guard let self, !Task.isCancelled, monthlyCashFlow.balanceChanges.isEmpty else { return }
+        monthlyCashFlow = cashFlow
+      }
       try Task.checkCancellation()
 
       dailyBalances = Self.extrapolateBalances(
@@ -370,6 +369,7 @@ final class AnalysisStore {
       )
       expenseBreakdown = data.expenseBreakdown
       incomeAndExpense = data.incomeAndExpense.sorted { $0.month > $1.month }
+      monthlyCashFlow = data.monthlyCashFlow
 
       cachedLoadMonths = requestedLoadMonths
       cachedForecastMonths = requestedForecastMonths

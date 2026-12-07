@@ -10,9 +10,6 @@ import Foundation
 actor CountingAnalysisRepository: AnalysisRepository {
   private(set) var loadAllCount = 0
 
-  /// Canned daily balances so `hasCachedData` becomes true after the
-  /// first load (the store's `needsLoad` guard requires non-empty
-  /// `dailyBalances` to consider the cache populated).
   private let cannedBalances: [DailyBalance]
 
   init() {
@@ -28,7 +25,8 @@ actor CountingAnalysisRepository: AnalysisRepository {
   ) async throws -> AnalysisData {
     loadAllCount += 1
     return AnalysisData(
-      dailyBalances: cannedBalances, expenseBreakdown: [], incomeAndExpense: [])
+      dailyBalances: cannedBalances, expenseBreakdown: [], incomeAndExpense: [],
+      monthlyCashFlow: MonthlyCashFlow())
   }
 
   func fetchDailyBalances(after: Date?, forecastUntil: Date?) async throws -> [DailyBalance] {

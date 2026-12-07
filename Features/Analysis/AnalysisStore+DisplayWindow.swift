@@ -36,20 +36,19 @@ extension AnalysisStore {
     return rows.filter { $0.month >= startMonth }
   }
 
-  /// Clips income/expense rows to the display window (string compare on `YYYYMM`,
-  /// mirrors `clipBreakdown`).
-  nonisolated static func clipIncomeExpense(
-    _ rows: [MonthlyIncomeExpense], historyMonths: Int, now: Date
-  ) -> [MonthlyIncomeExpense] {
+  /// Clips monthly balance changes to the display window's first financial month.
+  nonisolated static func clipMonthlyBalanceChanges(
+    _ rows: [MonthlyBalanceChange], historyMonths: Int, now: Date
+  ) -> [MonthlyBalanceChange] {
     guard let startMonth = displayStartMonth(historyMonths: historyMonths, now: now)
     else { return rows }
-    return rows.filter { $0.month >= startMonth }
+    return rows.filter { $0.period.month >= startMonth }
   }
 
   /// Clips daily balances to the display window. Forecast rows (future-dated)
   /// are always kept so the net-worth chart still draws its forecast tail.
   ///
-  /// Deliberate asymmetry with `clipBreakdown` / `clipIncomeExpense`: those clip
+  /// Deliberate asymmetry with monthly summaries: those clip
   /// on a whole-month `YYYYMM` boundary, whereas balances clip on the exact day.
   /// At a window edge the dense daily chart starts mid-month while the monthly
   /// aggregates show the whole boundary month — acceptable, since the two
@@ -82,8 +81,8 @@ extension AnalysisStore {
     displayedExpenseBreakdown.contains { $0.hasUnavailableData }
   }
 
-  /// Income/expense rows clipped to the current display window.
-  var displayedIncomeAndExpense: [MonthlyIncomeExpense] {
-    Self.clipIncomeExpense(incomeAndExpense, historyMonths: historyMonths, now: Date())
+  var displayedMonthlyBalanceChanges: [MonthlyBalanceChange] {
+    Self.clipMonthlyBalanceChanges(
+      monthlyCashFlow.balanceChanges, historyMonths: historyMonths, now: Date())
   }
 }

@@ -47,7 +47,7 @@ extension GRDBAnalysisRepository {
   /// resolved via the injected `InstrumentMapResolving` before this
   /// snapshot opens (the canonical registry is a separate database) and
   /// threaded in rather than re-read here.
-  private static func readDailyBalancesAggregation(
+  static func readDailyBalancesAggregation(
     database: Database,
     instruments: [String: Instrument],
     after: Date?,
@@ -131,7 +131,7 @@ extension GRDBAnalysisRepository {
   private static func fetchAccountDeltaRowsPostCutoff(
     database: Database, after: Date?
   ) throws -> [DailyBalanceAccountRow] {
-    let sql = """
+    let query: SQL = """
       SELECT DATE(t.date)        AS day,
              MIN(t.date)         AS sample_date,
              leg.account_id      AS account_id,
@@ -141,13 +141,12 @@ extension GRDBAnalysisRepository {
       FROM transaction_leg leg
       JOIN "transaction"    t ON leg.transaction_id = t.id
       WHERE t.recur_period IS NULL
-        AND (:after IS NULL OR t.date >= :after)
+        AND (\(after) IS NULL OR t.date >= \(after))
         AND leg.account_id IS NOT NULL
       GROUP BY day, leg.account_id, leg.instrument_id, leg.type
       ORDER BY day ASC
       """
-    let arguments: StatementArguments = ["after": after]
-    let sqlRows = try Row.fetchAll(database, sql: sql, arguments: arguments)
+    let sqlRows = try SQLRequest<Row>(literal: query).fetchAll(database)
     return Self.decodeAccountDeltaRows(sqlRows)
   }
 
@@ -156,16 +155,10 @@ extension GRDBAnalysisRepository {
   /// `:after`. The result seeds the `PositionBook` under
   /// `asStartingBalance: true` semantics. Pinned by
   /// `DailyBalancesPlanPinningTests.fetchDailyBalancesAccountDimensionPreCutoffAvoidsScan`.
-  ///
-  /// Plain string-literal SQL — the only reason this is a separate
-  /// function (rather than a parameterised cutoff fragment) is that
-  /// `guides/DATABASE_CODE_GUIDE.md` §4 forbids dynamically composed
-  /// `sql:` arguments. Splitting the function gives each variant a
-  /// fully literal query string.
   private static func fetchAccountDeltaRowsPreCutoff(
     database: Database, after: Date?
   ) throws -> [DailyBalanceAccountRow] {
-    let sql = """
+    let query: SQL = """
       SELECT DATE(t.date)        AS day,
              MIN(t.date)         AS sample_date,
              leg.account_id      AS account_id,
@@ -175,13 +168,12 @@ extension GRDBAnalysisRepository {
       FROM transaction_leg leg
       JOIN "transaction"    t ON leg.transaction_id = t.id
       WHERE t.recur_period IS NULL
-        AND :after IS NOT NULL AND t.date < :after
+        AND \(after) IS NOT NULL AND t.date < \(after)
         AND leg.account_id IS NOT NULL
       GROUP BY day, leg.account_id, leg.instrument_id, leg.type
       ORDER BY day ASC
       """
-    let arguments: StatementArguments = ["after": after]
-    let sqlRows = try Row.fetchAll(database, sql: sql, arguments: arguments)
+    let sqlRows = try SQLRequest<Row>(literal: query).fetchAll(database)
     return Self.decodeAccountDeltaRows(sqlRows)
   }
 
@@ -198,7 +190,7 @@ extension GRDBAnalysisRepository {
   private static func fetchEarmarkDeltaRowsPostCutoff(
     database: Database, after: Date?
   ) throws -> [DailyBalanceEarmarkRow] {
-    let sql = """
+    let query: SQL = """
       SELECT DATE(t.date)        AS day,
              MIN(t.date)         AS sample_date,
              leg.earmark_id      AS earmark_id,
@@ -208,13 +200,12 @@ extension GRDBAnalysisRepository {
       FROM transaction_leg leg
       JOIN "transaction"    t ON leg.transaction_id = t.id
       WHERE t.recur_period IS NULL
-        AND (:after IS NULL OR t.date >= :after)
+        AND (\(after) IS NULL OR t.date >= \(after))
         AND leg.earmark_id IS NOT NULL
       GROUP BY day, leg.earmark_id, leg.instrument_id, leg.type
       ORDER BY day ASC
       """
-    let arguments: StatementArguments = ["after": after]
-    let sqlRows = try Row.fetchAll(database, sql: sql, arguments: arguments)
+    let sqlRows = try SQLRequest<Row>(literal: query).fetchAll(database)
     return Self.decodeEarmarkDeltaRows(sqlRows)
   }
 
@@ -228,7 +219,7 @@ extension GRDBAnalysisRepository {
   private static func fetchEarmarkDeltaRowsPreCutoff(
     database: Database, after: Date?
   ) throws -> [DailyBalanceEarmarkRow] {
-    let sql = """
+    let query: SQL = """
       SELECT DATE(t.date)        AS day,
              MIN(t.date)         AS sample_date,
              leg.earmark_id      AS earmark_id,
@@ -238,13 +229,12 @@ extension GRDBAnalysisRepository {
       FROM transaction_leg leg
       JOIN "transaction"    t ON leg.transaction_id = t.id
       WHERE t.recur_period IS NULL
-        AND :after IS NOT NULL AND t.date < :after
+        AND \(after) IS NOT NULL AND t.date < \(after)
         AND leg.earmark_id IS NOT NULL
       GROUP BY day, leg.earmark_id, leg.instrument_id, leg.type
       ORDER BY day ASC
       """
-    let arguments: StatementArguments = ["after": after]
-    let sqlRows = try Row.fetchAll(database, sql: sql, arguments: arguments)
+    let sqlRows = try SQLRequest<Row>(literal: query).fetchAll(database)
     return Self.decodeEarmarkDeltaRows(sqlRows)
   }
 

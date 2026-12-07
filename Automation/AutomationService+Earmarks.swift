@@ -296,7 +296,8 @@ extension AutomationService {
     return AnalysisData(
       dailyBalances: session.analysisStore.dailyBalances,
       expenseBreakdown: session.analysisStore.expenseBreakdown,
-      incomeAndExpense: session.analysisStore.incomeAndExpense
+      incomeAndExpense: session.analysisStore.incomeAndExpense,
+      monthlyCashFlow: session.analysisStore.monthlyCashFlow
     )
   }
 
