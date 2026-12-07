@@ -1,9 +1,10 @@
 import SwiftUI
 
 struct MonthlyBalanceTableCard: View {
-  let rows: [MonthlyBalanceChange]
+  let rows: [MonthlyBalanceTableRow]
   var onSelectTransactions: (MonthlyBalanceChange) -> Void = { _ in }
 
+  @ScaledMetric(relativeTo: .body) private var minimumTableWidth: CGFloat = 608
   @State private var expandedMonth: String?
   @State private var visibleCount = 12
 
@@ -20,17 +21,9 @@ struct MonthlyBalanceTableCard: View {
           .frame(maxWidth: .infinity)
           .padding(.vertical, 32)
       } else {
-        header
-        Divider()
-        LazyVStack(spacing: 0) {
-          ForEach(rows.prefix(visibleCount)) { row in
-            month(row)
-              .onAppear {
-                if row.id == rows.prefix(visibleCount).last?.id, visibleCount < rows.count {
-                  visibleCount += 12
-                }
-              }
-          }
+        table
+        if visibleCount < rows.count {
+          nextPageSentinel
         }
       }
     }
@@ -39,37 +32,62 @@ struct MonthlyBalanceTableCard: View {
     .clipShape(.rect(cornerRadius: 12))
   }
 
+  private var table: some View {
+    ScrollView(.horizontal) {
+      VStack(spacing: 8) {
+        header
+        Divider()
+        LazyVStack(spacing: 0) {
+          ForEach(rows.prefix(visibleCount), content: month)
+        }
+      }
+      .containerRelativeFrame(.horizontal) { width, _ in max(width, minimumTableWidth) }
+    }
+  }
+
+  private var nextPageSentinel: some View {
+    let currentCount = visibleCount
+    // Follow Analysis's vertical viewport, outside the horizontal table scroller.
+    return Color.clear
+      .frame(height: 1)
+      .accessibilityHidden(true)
+      .onScrollVisibilityChange { isVisible in
+        if isVisible, visibleCount == currentCount {
+          visibleCount += 12
+        }
+      }
+      .id(currentCount)
+  }
+
   private var header: some View {
-    HStack(spacing: 8) {
-      Text("Month").frame(maxWidth: .infinity, alignment: .leading)
-      Text("Available Funds").frame(maxWidth: .infinity, alignment: .trailing)
-      Text("Net Worth").frame(maxWidth: .infinity, alignment: .trailing)
+    HStack(alignment: .bottom, spacing: 8) {
+      Text("Month").frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+      Text("Available Funds\nChange").frame(
+        minWidth: 0, maxWidth: .infinity, alignment: .trailing)
+      Text("Net Worth\nChange").frame(
+        minWidth: 0, maxWidth: .infinity, alignment: .trailing)
+      Text("Available Funds").frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
+      Text("Net Worth").frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
     }
     .font(.caption)
     .foregroundStyle(.secondary)
+    .multilineTextAlignment(.trailing)
     .accessibilityAddTraits(.isHeader)
   }
 
-  private func month(_ row: MonthlyBalanceChange) -> some View {
+  private func month(_ row: MonthlyBalanceTableRow) -> some View {
+    let month = row.month
     let isExpanded = expandedMonth == row.id
     return VStack(spacing: 0) {
       Button {
         expandedMonth = isExpanded ? nil : row.id
       } label: {
-        HStack(spacing: 8) {
-          HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-              .font(.caption)
-              .foregroundStyle(.secondary)
-              .accessibilityHidden(true)
-            Text(row.period.label)
-              .font(.callout)
-              .fontWeight(.medium)
-          }
-          .frame(maxWidth: .infinity, alignment: .leading)
-          balanceCell(
-            change: row.availableFundsChange, closing: row.closing.availableFunds, row: row)
-          balanceCell(change: row.netWorthChange, closing: row.closing.netWorth, row: row)
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+          monthLabel(month.period, isExpanded: isExpanded)
+          changeCell(month.availableFundsChange, cumulative: row.runningAvailableFundsChange)
+          changeCell(month.netWorthChange, cumulative: row.runningNetWorthChange)
+          balanceCell(month.closing.availableFunds)
+          balanceCell(month.closing.netWorth)
         }
         .padding(.vertical, 9)
         .frame(minHeight: 44)
@@ -81,35 +99,46 @@ struct MonthlyBalanceTableCard: View {
       .accessibilityHint(isExpanded ? "Hides the breakdown" : "Shows the breakdown")
 
       if isExpanded {
-        explanation(for: row)
+        explanation(for: month)
       }
       Divider()
     }
   }
 
-  private func balanceCell(
-    change: InstrumentAmount?, closing: InstrumentAmount?, row: MonthlyBalanceChange
-  ) -> some View {
+  private func monthLabel(_ period: MonthlyBalancePeriod, isExpanded: Bool) -> some View {
+    HStack(alignment: .firstTextBaseline, spacing: 6) {
+      Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .accessibilityHidden(true)
+      Text(period.label)
+        .font(.callout)
+        .fontWeight(.medium)
+    }
+    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+  }
+
+  private func changeCell(_ change: InstrumentAmount?, cumulative: InstrumentAmount?) -> some View {
     VStack(alignment: .trailing, spacing: 2) {
       changeAmount(change, font: .body)
-      if let closing {
-        HStack(spacing: 3) {
-          Text(Self.closingCaption(for: row.period))
-            .font(.caption)
-            .foregroundStyle(.secondary)
-          InstrumentAmountView(amount: closing, font: .caption, colorOverride: .secondary)
-        }
+      changeAmount(cumulative, font: .caption, colorOverride: .secondary)
+    }
+    .lineLimit(1)
+    .minimumScaleFactor(0.8)
+    .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
+  }
+
+  private func balanceCell(_ amount: InstrumentAmount?) -> some View {
+    Group {
+      if let amount {
+        InstrumentAmountView(amount: amount, font: .body, colorOverride: .primary)
       } else {
-        Text("Balance unavailable")
-          .font(.caption)
-          .foregroundStyle(.secondary)
+        Text("—").font(.body).foregroundStyle(.secondary)
       }
     }
-    .monospacedDigit()
-    .lineLimit(2)
+    .lineLimit(1)
     .minimumScaleFactor(0.8)
-    .multilineTextAlignment(.trailing)
-    .frame(maxWidth: .infinity, alignment: .trailing)
+    .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
   }
 
   private func explanation(for row: MonthlyBalanceChange) -> some View {
@@ -121,11 +150,14 @@ struct MonthlyBalanceTableCard: View {
       } else {
         ForEach(row.breakdown) { detail in
           HStack(spacing: 8) {
-            Text(Self.detailLabel(detail)).frame(maxWidth: .infinity, alignment: .leading)
+            Text(Self.detailLabel(detail)).frame(
+              minWidth: 0, maxWidth: .infinity, alignment: .leading)
             changeAmount(detail.availableFunds, font: .caption)
-              .frame(maxWidth: .infinity, alignment: .trailing)
+              .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
             changeAmount(detail.netWorth, font: .caption)
-              .frame(maxWidth: .infinity, alignment: .trailing)
+              .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
+            emptyDetailCell
+            emptyDetailCell
           }
           .font(.caption)
           .monospacedDigit()
@@ -140,6 +172,13 @@ struct MonthlyBalanceTableCard: View {
     .frame(maxWidth: .infinity, alignment: .leading)
     .padding(.vertical, 10)
     .background(.quaternary.opacity(0.35))
+  }
+
+  private var emptyDetailCell: some View {
+    Color.clear
+      .frame(height: 0)
+      .frame(minWidth: 0, maxWidth: .infinity)
+      .accessibilityHidden(true)
   }
 
   private func viewTransactionsButton(for row: MonthlyBalanceChange) -> some View {
@@ -161,9 +200,12 @@ struct MonthlyBalanceTableCard: View {
   }
 
   @ViewBuilder
-  private func changeAmount(_ amount: InstrumentAmount?, font: Font) -> some View {
+  private func changeAmount(
+    _ amount: InstrumentAmount?, font: Font, colorOverride: Color? = nil
+  ) -> some View {
     if let amount {
-      InstrumentAmountView(amount: amount, font: font, showsPositiveSign: true)
+      InstrumentAmountView(
+        amount: amount, font: font, colorOverride: colorOverride, showsPositiveSign: true)
     } else {
       Text("—").font(font).foregroundStyle(.secondary)
     }
@@ -184,32 +226,22 @@ struct MonthlyBalanceTableCard: View {
     }
   }
 
-  static func accessibilityLabel(for row: MonthlyBalanceChange) -> String {
-    """
-    \(row.period.label). Available Funds change \(accessibleAmount(row.availableFundsChange)).
-    \(closingLabel(row.closing.availableFunds, period: row.period)).
-    Net Worth change \(accessibleAmount(row.netWorthChange)).
-    \(closingLabel(row.closing.netWorth, period: row.period)).
-    """
+  static func accessibilityLabel(for row: MonthlyBalanceTableRow) -> String {
+    let month = row.month
+    return """
+      \(month.period.label). Available Funds change \(accessibleAmount(month.availableFundsChange)).
+      Available Funds cumulative change \(accessibleAmount(row.runningAvailableFundsChange)).
+      Net Worth change \(accessibleAmount(month.netWorthChange)).
+      Net Worth cumulative change \(accessibleAmount(row.runningNetWorthChange)).
+      Available Funds balance \(month.closing.availableFunds?.formatted ?? "unavailable").
+      Net Worth balance \(month.closing.netWorth?.formatted ?? "unavailable").
+      """
   }
 
   private static func accessibleAmount(_ amount: InstrumentAmount?) -> String {
     amount?.signedFormatted ?? "unavailable"
   }
 
-  private static func closingLabel(
-    _ amount: InstrumentAmount?, period: MonthlyBalancePeriod
-  ) -> String {
-    guard let amount else { return "Balance unavailable" }
-    return "\(closingCaption(for: period)) \(amount.formatted)"
-  }
-
-  private static func closingCaption(for period: MonthlyBalancePeriod) -> String {
-    guard period.isCurrent else { return "Closing" }
-    var format = Date.FormatStyle.dateTime.day().month(.abbreviated)
-    format.timeZone = .gmt
-    return "As of \(period.lastDay.formatted(format))"
-  }
 }
 
 #Preview {
@@ -225,15 +257,16 @@ struct MonthlyBalanceTableCard: View {
     fundedEarmarks: InstrumentAmount(quantity: 10_000, instrument: .AUD),
     netWorth: InstrumentAmount(quantity: 510_000, instrument: .AUD))
   MonthlyBalanceTableCard(
-    rows: periods.reversed().map {
-      MonthlyBalanceChange(
-        period: $0,
-        opening: opening,
-        closing: closing,
-        postedFlows: nil,
-        investmentTransfers: .total(InstrumentAmount(quantity: -10_000, instrument: .AUD)))
-    }
+    rows: MonthlyBalanceTableRow.withRunningTotals(
+      periods.reversed().map {
+        MonthlyBalanceChange(
+          period: $0,
+          opening: opening,
+          closing: closing,
+          postedFlows: nil,
+          investmentTransfers: .total(InstrumentAmount(quantity: -10_000, instrument: .AUD)))
+      })
   )
-  .frame(width: 440)
+  .frame(width: 672)
   .padding()
 }

@@ -21,16 +21,14 @@ struct AnalysisView: View {
   var body: some View {
     ScrollView {
       if store.isLoadingInitialHistory {
+        let rows = store.displayedMonthlyBalanceRows
         VStack(spacing: 20) {
-          if !store.displayedMonthlyBalanceChanges.isEmpty {
-            monthlyBalanceTable(store: store)
+          if !rows.isEmpty {
+            monthlyBalanceTable(rows: rows)
           }
-          ProgressView(
-            store.displayedMonthlyBalanceChanges.isEmpty
-              ? "Loading analysis…" : "Loading balance history…"
-          )
-          .frame(maxWidth: .infinity)
-          .frame(minHeight: 200)
+          ProgressView(rows.isEmpty ? "Loading analysis…" : "Loading balance history…")
+            .frame(maxWidth: .infinity)
+            .frame(minHeight: 200)
         }
       } else if let error = store.error {
         ContentUnavailableView {
@@ -229,7 +227,7 @@ struct AnalysisView: View {
           transactionStore: transactionStore,
           selectedTransaction: $selectedUpcomingTransaction
         )
-        monthlyBalanceTable(store: store)
+        monthlyBalanceTable(rows: store.displayedMonthlyBalanceRows)
       }
     #else
       UpcomingTransactionsCard(
@@ -239,13 +237,13 @@ struct AnalysisView: View {
         transactionStore: transactionStore,
         selectedTransaction: $selectedUpcomingTransaction
       )
-      monthlyBalanceTable(store: store)
+      monthlyBalanceTable(rows: store.displayedMonthlyBalanceRows)
     #endif
   }
 
-  private func monthlyBalanceTable(store: AnalysisStore) -> some View {
+  private func monthlyBalanceTable(rows: [MonthlyBalanceTableRow]) -> some View {
     MonthlyBalanceTableCard(
-      rows: store.displayedMonthlyBalanceChanges,
+      rows: rows,
       onSelectTransactions: { selectedMonth = $0 })
   }
 }
