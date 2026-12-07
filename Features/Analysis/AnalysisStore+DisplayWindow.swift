@@ -81,8 +81,9 @@ extension AnalysisStore {
     displayedExpenseBreakdown.contains { $0.hasUnavailableData }
   }
 
-  var displayedMonthlyBalanceChanges: [MonthlyBalanceChange] {
-    Self.clipMonthlyBalanceChanges(
+  var displayedMonthlyBalanceRows: [MonthlyBalanceTableRow] {
+    let months = Self.clipMonthlyBalanceChanges(
       monthlyCashFlow.balanceChanges, historyMonths: historyMonths, now: Date())
+    return MonthlyBalanceTableRow.withRunningTotals(months)
   }
 }
