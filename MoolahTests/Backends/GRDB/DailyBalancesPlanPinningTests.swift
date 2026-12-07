@@ -193,22 +193,8 @@ struct DailyBalancesPlanPinningTests {
   @Test("fetchInvestmentAccountIds uses account_by_type")
   func fetchInvestmentAccountIdsUsesAccountByType() throws {
     let database = try makeDatabase()
-    // Mirrors the per-account id loader driven by
-    // `GRDBAnalysisRepository.fetchInvestmentAccountIds`. The
-    // production SQL filters only on an investment-like `type`
-    // (`investmentLikeTypesSQLList`), deliberately ignoring the legacy
-    // valuation-mode column. The `account_by_type`
-    // index keys on `(type)` and serves the selective type `IN` list
-    // via per-value index seeks; the `valuation_mode` predicate filters
-    // the candidate rows post-seek. SQLite emits `SEARCH account USING
-    // INDEX account_by_type` for this shape, which is *not* a full
-    // table scan.
-    let detail = try planDetail(
-      database,
-      query: """
-        SELECT id FROM account
-        WHERE type IN (\(GRDBAnalysisRepository.investmentLikeTypesSQLList))
-        """)
+    let detail = try PlanPinningTestHelpers.planDetail(
+      database, literal: GRDBAnalysisRepository.investmentAccountIdsSQL)
     #expect(detail.contains("SEARCH account USING INDEX account_by_type"))
     #expect(!PlanPinningTestHelpers.planHasFullTableScanOf(detail, alias: "account"))
   }

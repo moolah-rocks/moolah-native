@@ -29,7 +29,7 @@ extension GRDBEarmarkRepository {
     database: Database,
     instruments: [String: Instrument]
   ) throws -> [UUID: EarmarkPositionLists] {
-    let sql = """
+    let query: SQL = """
       SELECT leg.earmark_id     AS earmark_id,
              leg.instrument_id  AS instrument_id,
              leg.type           AS type,
@@ -39,7 +39,7 @@ extension GRDBEarmarkRepository {
       WHERE txn.recur_period IS NULL
         AND leg.earmark_id IS NOT NULL
       """
-    let rows = try Row.fetchAll(database, sql: sql)
+    let rows = try SQLRequest<Row>(literal: query).fetchAll(database)
 
     var positionTotals: [UUID: [Instrument: Decimal]] = [:]
     var savedTotals: [UUID: [Instrument: Decimal]] = [:]

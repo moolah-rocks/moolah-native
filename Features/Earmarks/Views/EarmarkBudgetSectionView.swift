@@ -254,6 +254,12 @@ private struct FailingCategoryBalancesRepository: AnalysisRepository {
     var errorDescription: String? { "Preview-only failure" }
   }
 
+  func loadAll(
+    historyAfter: Date?, forecastUntil: Date?, monthEnd: Int
+  ) async throws -> AnalysisData {
+    throw PreviewError()
+  }
+
   func fetchDailyBalances(after: Date?, forecastUntil: Date?) async throws -> [DailyBalance] { [] }
   func fetchExpenseBreakdown(monthEnd: Int, after: Date?) async throws -> [ExpenseBreakdown] { [] }
   func fetchIncomeAndExpense(

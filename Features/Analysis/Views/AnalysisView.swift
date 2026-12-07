@@ -16,18 +16,22 @@ struct AnalysisView: View {
   /// cycle (focus write → focus-dependent body invalidation → rewrite → …).
   var onNavigate: (InsightNavigationTarget) -> Void = { _ in }
   @State private var selectedUpcomingTransaction: Transaction?
-  /// The month whose transactions are being drilled into from the
-  /// Monthly Income & Expense table. Non-nil pushes the month's
-  /// transaction list onto the navigation stack.
-  @State private var selectedMonth: MonthlyIncomeExpense?
+  @State private var selectedMonth: MonthlyBalanceChange?
 
   var body: some View {
     ScrollView {
-      // Load-state check on the full array — not a display-window question.
-      if store.isLoading && store.dailyBalances.isEmpty {
-        ProgressView("Loading analysis...")
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
-          .frame(minHeight: 400)
+      if store.isLoadingInitialHistory {
+        VStack(spacing: 20) {
+          if !store.displayedMonthlyBalanceChanges.isEmpty {
+            monthlyBalanceTable(store: store)
+          }
+          ProgressView(
+            store.displayedMonthlyBalanceChanges.isEmpty
+              ? "Loading analysis…" : "Loading balance history…"
+          )
+          .frame(maxWidth: .infinity)
+          .frame(minHeight: 200)
+        }
       } else if let error = store.error {
         ContentUnavailableView {
           Label("Error Loading Analysis", systemImage: "exclamationmark.triangle")
@@ -163,12 +167,10 @@ struct AnalysisView: View {
     }
   }
 
-  /// Transaction list for a single financial month, pushed when a row of
-  /// the Monthly Income & Expense table is tapped.
-  private func monthTransactionsList(_ month: MonthlyIncomeExpense) -> some View {
+  private func monthTransactionsList(_ month: MonthlyBalanceChange) -> some View {
     TransactionListView(
-      title: month.monthLabel,
-      filter: month.transactionsFilter,
+      title: month.period.label,
+      filter: month.period.transactionsFilter,
       accounts: accountStore.accounts,
       categories: categoryStore.categories,
       earmarks: earmarkStore.earmarks,
@@ -183,7 +185,7 @@ struct AnalysisView: View {
         insightContent(insightStore)
       }
       NetWorthGraphCard(balances: store.displayedDailyBalances)
-      upcomingAndIncomeExpense(store: store)
+      upcomingAndMonthlyBalances(store: store)
       ExpenseBreakdownCard(
         breakdown: store.displayedExpenseBreakdown,
         categories: categoryStore.categories,
@@ -217,7 +219,7 @@ struct AnalysisView: View {
   }
 
   @ViewBuilder
-  private func upcomingAndIncomeExpense(store: AnalysisStore) -> some View {
+  private func upcomingAndMonthlyBalances(store: AnalysisStore) -> some View {
     #if os(macOS)
       HStack(alignment: .top, spacing: 20) {
         UpcomingTransactionsCard(
@@ -227,9 +229,7 @@ struct AnalysisView: View {
           transactionStore: transactionStore,
           selectedTransaction: $selectedUpcomingTransaction
         )
-        IncomeExpenseTableCard(
-          data: store.displayedIncomeAndExpense,
-          onSelectMonth: { selectedMonth = $0 })
+        monthlyBalanceTable(store: store)
       }
     #else
       UpcomingTransactionsCard(
@@ -239,8 +239,14 @@ struct AnalysisView: View {
         transactionStore: transactionStore,
         selectedTransaction: $selectedUpcomingTransaction
       )
-      IncomeExpenseTableCard(data: store.displayedIncomeAndExpense)
+      monthlyBalanceTable(store: store)
     #endif
+  }
+
+  private func monthlyBalanceTable(store: AnalysisStore) -> some View {
+    MonthlyBalanceTableCard(
+      rows: store.displayedMonthlyBalanceChanges,
+      onSelectTransactions: { selectedMonth = $0 })
   }
 }
 

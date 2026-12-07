@@ -4,26 +4,43 @@ import Foundation
 
 /// Test double for `AnalysisRepository` that records how `AnalysisStore` drives
 /// it — the number of loads and the most recent `after` window — and returns a
-/// single non-empty daily balance so `hasCachedData` flips true after a load.
+/// configurable set of daily balances.
 /// Verifies `loadAll`'s cache gate (narrowing must not refetch; widening or a
 /// forecast change must).
 actor RecordingAnalysisRepository: AnalysisRepository {
   private(set) var loadCount = 0
   private(set) var lastAfter: Date?
   private let breakdown: [ExpenseBreakdown]
+  private let balances: [DailyBalance]
+  private let postedFlows: [MonthlyIncomeExpense]
 
-  init(breakdown: [ExpenseBreakdown] = []) {
+  init(
+    breakdown: [ExpenseBreakdown] = [],
+    balances: [DailyBalance] = [
+      DailyBalance(
+        date: Date(),
+        balance: InstrumentAmount(quantity: 100, instrument: .defaultTestInstrument))
+    ],
+    postedFlows: [MonthlyIncomeExpense] = []
+  ) {
     self.breakdown = breakdown
+    self.balances = balances
+    self.postedFlows = postedFlows
+  }
+
+  func loadAll(
+    historyAfter: Date?, forecastUntil: Date?, monthEnd: Int
+  ) async throws -> AnalysisData {
+    let daily = try await fetchDailyBalances(after: historyAfter, forecastUntil: forecastUntil)
+    return AnalysisData(
+      dailyBalances: daily, expenseBreakdown: breakdown, incomeAndExpense: [],
+      monthlyCashFlow: MonthlyCashFlow(postedFlows: postedFlows))
   }
 
   func fetchDailyBalances(after: Date?, forecastUntil: Date?) async throws -> [DailyBalance] {
     loadCount += 1
     lastAfter = after
-    return [
-      DailyBalance(
-        date: Date(),
-        balance: InstrumentAmount(quantity: 100, instrument: .defaultTestInstrument))
-    ]
+    return balances
   }
 
   func fetchExpenseBreakdown(

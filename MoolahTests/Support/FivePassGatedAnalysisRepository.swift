@@ -69,7 +69,8 @@ actor FivePassGatedAnalysisRepository: AnalysisRepository {
           quantity: Decimal(loadAllCount), instrument: .defaultTestInstrument))
     ]
     return AnalysisData(
-      dailyBalances: cannedBalances, expenseBreakdown: [], incomeAndExpense: [])
+      dailyBalances: cannedBalances, expenseBreakdown: [], incomeAndExpense: [],
+      monthlyCashFlow: MonthlyCashFlow())
   }
 
   func fetchDailyBalances(after: Date?, forecastUntil: Date?) async throws -> [DailyBalance] {

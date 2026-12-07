@@ -245,49 +245,21 @@ struct AnalysisAggregationPlanPinningTests {
 
   // MARK: - fetchIncomeAndExpense
 
-  @Test("fetchIncomeAndExpense SQL uses leg_analysis_by_type_account index without scanning")
-  func fetchIncomeAndExpenseUsesTypeAccountIndex() throws {
+  @Test("Both income and expense queries use ledger indexes", arguments: [false, true])
+  func fetchIncomeAndExpenseUsesLedgerIndexes(includePosted: Bool) throws {
     let database = try makeDatabase()
-    // Mirrors the exact SQL shape used by
-    // `GRDBAnalysisRepository.fetchIncomeAndExpense(monthEnd:after:)`:
-    // GROUP BY `(DATE(t.date), instrument_id)` with six conditional
-    // sums, restricted to non-scheduled legs and a LEFT JOIN to
-    // `account` for the investment-account routing.
-    //
-    // Like `fetchCategoryBalances`, we do NOT assert
-    // `USING COVERING INDEX`. Every CASE branch reads `a.type` from the
-    // `LEFT JOIN account`, so the plan is driven by a leg-side index plus
-    // a PK lookup into `account`; the perf-critical signal is "no full
-    // table scan on leg, transaction, or account", and the bare
-    // `SCAN leg` (without `USING ...`) is what `planHasFullTableScanOf`
-    // catches.
-    //
-    // `incomeAndExpenseMirrorSQL` references the production constant
-    // directly so the mirror can never drift from the real query.
-    let detail = try planDetail(
-      database, query: incomeAndExpenseMirrorSQL, arguments: [Date?.none, Date?.none])
-    // At least one of the leg-side analysis indexes must drive the read
-    // — the WHERE has no leg-side equality predicate, so the planner
-    // typically chooses the type-account composite or a partial index
-    // that's order-compatible with the GROUP BY.
-    let usesAcceptableLegIndex =
-      detail.contains("leg_analysis_by_type_account")
-      || detail.contains("leg_analysis_by_type_category")
-      || detail.contains("leg_analysis_by_earmark_type")
-      || detail.contains("leg_by_account")
-      || detail.contains("leg_by_earmark")
-    #expect(usesAcceptableLegIndex)
-    // SQLite emits `SCAN <alias>` for aliased FROM clauses — here
-    // `transaction_leg leg`. Pin against the alias rather than the
-    // bare table name (which would silently pass even on a full
-    // scan because the planner's output never uses the bare name when
-    // the query aliases the table).
-    #expect(!PlanPinningTestHelpers.planHasFullTableScanOf(detail, alias: "leg"))
-    #expect(!detail.contains("SCAN \"transaction\""))
-    // The LEFT JOIN to `account` should resolve via the PK
-    // (`sqlite_autoindex_account_1`) or `account_by_type` rather than a
-    // full scan — pin that no `SCAN account` line slips into the plan.
-    #expect(!detail.contains("SCAN account"))
+    let query = GRDBAnalysisRepository.incomeAndExpenseAggregationSQL(
+      after: nil, includePosted: includePosted)
+    let detail = try PlanPinningTestHelpers.planDetail(database, literal: query)
+
+    #expect(detail.contains("leg_analysis_by_type_account"))
+    for alias in ["leg", "t", "a", "counterpart", "investment"] {
+      #expect(!PlanPinningTestHelpers.planHasFullTableScanOf(detail, alias: alias))
+    }
+    #expect(!detail.contains("USE TEMP B-TREE FOR ORDER BY"))
+    if includePosted {
+      #expect(detail.contains("SEARCH counterpart USING INDEX leg_by_transaction"))
+    }
   }
 
   // MARK: - fetchCategoryBalances earmark filter
@@ -330,46 +302,3 @@ struct AnalysisAggregationPlanPinningTests {
     #expect(!detail.contains("SCAN \"transaction\""))
   }
 }
-
-/// Mirror of the `fetchIncomeAndExpense` aggregation SQL, kept at file
-/// scope so the plan-pinning test body stays within the function-length
-/// limit. The investment-like list comes straight from the production
-/// constant (`AccountType.isInvestmentLike`), so the mirror can never
-/// drift from the real query when an investment-like account type is
-/// added.
-private let incomeAndExpenseMirrorSQL = """
-  SELECT
-      DATE(t.date)         AS day,
-      leg.instrument_id    AS instrument_id,
-      SUM(
-          (CASE WHEN leg.type IN ('income', 'trade')
-                 AND a.type IS NOT NULL
-                 AND a.type NOT IN (\(GRDBAnalysisRepository.investmentLikeTypesSQLList))
-                THEN leg.quantity ELSE 0 END)
-        - (CASE WHEN leg.type IN ('income', 'trade')
-                 AND leg.earmark_id IS NOT NULL
-                THEN leg.quantity ELSE 0 END)
-      )                                              AS income_qty,
-      SUM(
-          (CASE WHEN leg.type IN ('expense', 'transfer')
-                 AND a.type IS NOT NULL
-                 AND a.type NOT IN (\(GRDBAnalysisRepository.investmentLikeTypesSQLList))
-                THEN leg.quantity ELSE 0 END)
-        - (CASE WHEN leg.type IN ('expense', 'transfer')
-                 AND leg.earmark_id IS NOT NULL
-                THEN leg.quantity ELSE 0 END)
-      )                                              AS expense_qty,
-      SUM(CASE WHEN leg.type IN ('income', 'trade')
-                AND a.type IN (\(GRDBAnalysisRepository.investmentLikeTypesSQLList))
-               THEN leg.quantity ELSE 0 END)        AS investment_income_qty,
-      SUM(CASE WHEN leg.type IN ('expense', 'transfer')
-                AND a.type IN (\(GRDBAnalysisRepository.investmentLikeTypesSQLList))
-               THEN leg.quantity ELSE 0 END)        AS investment_expense_qty
-  FROM transaction_leg leg
-  JOIN "transaction"    t ON leg.transaction_id = t.id
-  LEFT JOIN account     a ON leg.account_id = a.id
-  WHERE t.recur_period IS NULL
-    AND (? IS NULL OR t.date >= ?)
-  GROUP BY day, leg.instrument_id
-  ORDER BY day ASC
-  """

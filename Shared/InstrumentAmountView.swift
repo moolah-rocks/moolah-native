@@ -15,6 +15,7 @@ struct InstrumentAmountView: View {
   let amount: InstrumentAmount
   var font: Font?
   var colorOverride: Color?
+  var showsPositiveSign = false
 
   @Environment(\.spamInstruments) private var spamInstruments
 
@@ -29,14 +30,18 @@ struct InstrumentAmountView: View {
   private var text: Text {
     switch amount.instrument.kind {
     case .fiatCurrency:
-      return Text(amount.quantity, format: .currency(code: amount.instrument.id))
+      let style = Decimal.FormatStyle.Currency(code: amount.instrument.id)
+      return Text(
+        amount.quantity,
+        format: showsPositiveSign ? style.sign(strategy: .always(showZero: false)) : style)
     case .stock, .cryptoToken:
       if isSpamInstrument {
-        let magnitude = Text(verbatim: amount.formatNoSymbolVariablePrecision)
+        let prefix = showsPositiveSign && amount.quantity > 0 ? "+" : ""
+        let magnitude = Text(verbatim: prefix + amount.formatNoSymbolVariablePrecision)
         let symbol = Text(verbatim: amount.instrument.displayLabel).strikethrough()
         return Text("\(magnitude) \(symbol)")
       }
-      return Text(amount.formatted)
+      return Text(showsPositiveSign ? amount.signedFormatted : amount.formatted)
     }
   }
 

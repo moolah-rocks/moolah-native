@@ -1,6 +1,8 @@
 import Foundation
 
-/// Aggregated income and expenses for one financial month.
+/// Aggregated flows for one financial month. The producer decides whether
+/// the flows are posted income and expenses or adjusted for reserves and
+/// investment transfers. Both use the same split by account type.
 struct MonthlyIncomeExpense: Sendable, Identifiable, Hashable {
   var id: String { month }
 
@@ -13,43 +15,18 @@ struct MonthlyIncomeExpense: Sendable, Identifiable, Hashable {
   /// Last transaction date in this financial month (for display)
   let end: Date
 
-  // --- Available-funds base (always includes earmark reserve movements) ---
-
-  /// Income tracking available (spendable) funds: income legs on a
-  /// spending account (bank / credit card / asset), with earmark reserve
-  /// movements always applied. Setting money aside reads as a reduction,
-  /// releasing it as a gain, and a spending-account leg that is also
-  /// earmarked nets to zero (the cash arrived but is reserved). Excludes
-  /// investment accounts — those are added via `investmentIncome`.
+  /// Signed income and expenses excluding the investment account layer.
   let income: InstrumentAmount
-
-  /// Expenses tracking available funds: expense legs on a spending
-  /// account, with earmark reserve movements always applied — so a
-  /// bank-paid-but-earmarked bill (e.g. a pre-funded tax payment) nets to
-  /// zero. Excludes investment accounts.
   let expense: InstrumentAmount
 
-  /// Profit = income + expense (can be negative). Expenses are stored as
-  /// negative values by the project's sign convention, so the profit is the
-  /// sum of the two signed amounts rather than a subtraction.
+  /// Sum of signed income and expenses before the investment layer.
   let profit: InstrumentAmount
 
-  // --- Investment layer (added by the "Include Investments" toggle) ---
-
-  /// Investment-side income: income legs on investment / crypto /
-  /// exchange accounts (dividends, staking, airdrops, token unlocks) and
-  /// contributions transferred into investment accounts. Added to
-  /// `income` for the toggle-on (cash + investments) view.
+  /// Signed flows attributed to investment, crypto and exchange accounts.
   let investmentIncome: InstrumentAmount
-
-  /// Investment-side expenses: expense legs on investment / crypto /
-  /// exchange accounts (brokerage / exchange / network fees) and
-  /// withdrawals transferred out of investment accounts. Added to
-  /// `expense` for the toggle-on view.
   let investmentExpense: InstrumentAmount
 
-  /// Investment profit = investmentIncome + investmentExpense (signed
-  /// sum). Added to `profit` for the toggle-on savings figure.
+  /// Sum of signed investment income and expenses.
   let investmentProfit: InstrumentAmount
 
   /// True when one or more inputs to this month could not be converted. The
@@ -131,15 +108,6 @@ extension MonthlyIncomeExpense: Codable {
 }
 
 extension MonthlyIncomeExpense {
-  /// Filter selecting this financial month's transactions, for drilling
-  /// into a row of the Monthly Income & Expense table. Spans the month's
-  /// actual transaction-date range (`start...end`) — the same instants
-  /// that produced the row's totals — so it captures exactly those
-  /// transactions without re-deriving the financial-month boundary.
-  var transactionsFilter: TransactionFilter {
-    TransactionFilter(dateRange: start...end)
-  }
-
   /// Total income including the investment layer (cash + investments).
   var totalIncome: InstrumentAmount {
     income + investmentIncome
@@ -153,41 +121,5 @@ extension MonthlyIncomeExpense {
   /// Total profit including the investment layer.
   var totalProfit: InstrumentAmount {
     profit + investmentProfit
-  }
-}
-
-extension MonthlyIncomeExpense {
-  /// Display label naming the calendar month(s) the row's transactions
-  /// span. A financial month with a non-month-end cutoff straddles two
-  /// calendar months, so when `start` and `end` fall in different months
-  /// the label names both — "Apr – May 2026", or "Dec 2025 – Jan 2026"
-  /// across a year boundary; a single-month span is just "May 2026".
-  ///
-  /// UTC-anchored: `start`/`end` are midnight-UTC day tokens, so a local
-  /// formatter would drift a day-1 date into the previous month in
-  /// negative-UTC zones. Component extraction and month-name formatting
-  /// both pin to UTC.
-  var monthLabel: String {
-    let calendar = Calendar.utc
-    let startMonth = calendar.component(.month, from: start)
-    let startYear = calendar.component(.year, from: start)
-    let endMonth = calendar.component(.month, from: end)
-    let endYear = calendar.component(.year, from: end)
-
-    if startYear == endYear, startMonth == endMonth {
-      return "\(Self.monthName(start)) \(startYear)"
-    }
-    if startYear == endYear {
-      return "\(Self.monthName(start)) – \(Self.monthName(end)) \(endYear)"
-    }
-    return "\(Self.monthName(start)) \(startYear) – \(Self.monthName(end)) \(endYear)"
-  }
-
-  /// Localized abbreviated month name for `date`, pinned to UTC so a
-  /// midnight-UTC day token names the correct month in every zone.
-  private static func monthName(_ date: Date) -> String {
-    var style = Date.FormatStyle.dateTime.month(.abbreviated)
-    style.timeZone = .gmt
-    return date.formatted(style)
   }
 }

@@ -6,25 +6,13 @@ import GRDB
 /// point. The Swift assembly path (the per-row conversion +
 /// month-bucket fold) lives in `+IncomeAndExpense.swift`.
 extension GRDBAnalysisRepository {
-  /// Comma-separated, SQL-quoted list of the `AccountType` raw values
-  /// that are investment-like (`AccountType.isInvestmentLike`), e.g.
-  /// `'investment', 'crypto', 'exchange'`. Derived from
-  /// `AccountType.allCases`, so adding a new investment-like account
-  /// type updates every aggregation (and its plan-pinning mirror) from
-  /// this one place — there is nothing to keep in sync.
-  ///
-  /// Safe to interpolate directly into SQL: every element is a
-  /// compile-time enum raw value, never user input, so there is no
-  /// injection surface. Exposed (not file-private) so tests can
-  /// reference the same value rather than duplicating the literal.
-  static let investmentLikeTypesSQLList: String =
-    AccountType.allCases
-    .filter(\.isInvestmentLike)
-    .map { "'\($0.rawValue)'" }
-    .joined(separator: ", ")
+  /// Account types that contribute to investment balances rather than current funds.
+  static let investmentAccountTypes = AccountType.allCases.filter(\.isInvestmentLike).map(
+    \.rawValue)
 
-  /// Runs the per-(day, instrument) conditional-sum aggregation
-  /// pinned by
+  /// Aggregates posted or reserve-adjusted flows per (day, instrument).
+  /// The posted query follows Reports and splits actual income and expenses
+  /// by account type. The reserve-adjusted query uses the rules below and is pinned by
   /// `AnalysisAggregationPlanPinningTests.fetchIncomeAndExpenseUsesTypeAccountIndex`.
   ///
   /// **LEFT JOIN account.** Every branch reads `account.type` to split
@@ -56,82 +44,123 @@ extension GRDBAnalysisRepository {
   ///   withdrawals / trades).
   ///
   /// The investment-like set comes from `AccountType.isInvestmentLike`
-  /// via `investmentLikeTypesSQLList`, so every investment-like account
+  /// via `investmentAccountTypes`, so every investment-like account
   /// type is treated the same way.
   ///
   /// **Why four aggregates in one query.** A single pass over the leg
   /// index keeps all four sums consistent with one MVCC snapshot —
   /// separate queries could surface inconsistent totals if a writer
   /// commits between them.
-  static func fetchIncomeAndExpenseAggregation(
-    database: any DatabaseReader,
+  static func readIncomeAndExpenseAggregation(
+    database: Database,
     instruments: [String: Instrument],
-    after: Date?
-  ) async throws -> IncomeAndExpenseAggregation {
-    try await database.read { database -> IncomeAndExpenseAggregation in
-      let arguments: StatementArguments = ["after": after]
-      let sqlRows = try Row.fetchAll(
-        database, sql: incomeAndExpenseAggregationSQL, arguments: arguments)
-      let rows = sqlRows.compactMap(Self.mapAggregationRow(_:))
-      return IncomeAndExpenseAggregation(rows: rows, instrumentMap: instruments)
+    after: Date?,
+    postedThrough: Date?
+  ) throws -> MonthlyFlowAggregation {
+    let literal = incomeAndExpenseAggregationSQL(after: after, includePosted: postedThrough != nil)
+    let rows = try SQLRequest<Row>(literal: literal).fetchAll(database)
+    let reserveAdjusted = IncomeAndExpenseAggregation(
+      rows: rows.compactMap { Self.mapAggregationRow($0, prefix: "") },
+      instrumentMap: instruments)
+    let posted = postedThrough.map { end in
+      let lastDay = Calendar.utc.startOfDay(for: end)
+      return IncomeAndExpenseAggregation(
+        rows: rows.compactMap { row in
+          guard let flow = Self.mapAggregationRow(row, prefix: "posted_"),
+            let day = Self.parseDayString(flow.day), day <= lastDay
+          else { return nil }
+          return flow
+        },
+        instrumentMap: instruments)
     }
+    return MonthlyFlowAggregation(reserveAdjusted: reserveAdjusted, posted: posted)
   }
 
   /// Decode one `EXPLAIN`-pinned aggregation row, returning `nil` for
   /// malformed rows (e.g. NULL `day` / `instrument_id`) so the loop
   /// skips them without breaking the rest of the snapshot.
-  static func mapAggregationRow(_ row: Row) -> IncomeAndExpenseRow? {
+  private static func mapAggregationRow(_ row: Row, prefix: String) -> IncomeAndExpenseRow? {
     guard let day: String = row["day"] else { return nil }
     guard let instrumentId: String = row["instrument_id"] else { return nil }
     return IncomeAndExpenseRow(
       day: day,
       instrumentId: instrumentId,
-      incomeQty: row["income_qty"] ?? 0,
-      expenseQty: row["expense_qty"] ?? 0,
-      investmentIncomeQty: row["investment_income_qty"] ?? 0,
-      investmentExpenseQty: row["investment_expense_qty"] ?? 0)
+      incomeQty: row[prefix + "income_qty"] ?? 0,
+      expenseQty: row[prefix + "expense_qty"] ?? 0,
+      investmentIncomeQty: row[prefix + "investment_income_qty"] ?? 0,
+      investmentExpenseQty: row[prefix + "investment_expense_qty"] ?? 0,
+      investmentTransferQty: prefix.isEmpty ? 0 : row["posted_investment_transfer_qty"] ?? 0)
+  }
+
+  /// SQL for both read paths, also used by the plan-pinning tests.
+  static func incomeAndExpenseAggregationSQL(after: Date?, includePosted: Bool) -> SQL {
+    let postedColumns: SQL = includePosted ? postedIncomeAndExpenseColumns : ""
+    return """
+      SELECT
+          DATE(t.date)         AS day,
+          leg.instrument_id    AS instrument_id,
+          SUM(
+              (CASE WHEN leg.type IN ('income', 'trade')
+                     AND a.type IS NOT NULL
+                     AND a.type NOT IN \(GRDBAnalysisRepository.investmentAccountTypes)
+                    THEN leg.quantity ELSE 0 END)
+            - (CASE WHEN leg.type IN ('income', 'trade')
+                     AND leg.earmark_id IS NOT NULL
+                    THEN leg.quantity ELSE 0 END)
+          )                                              AS income_qty,
+          SUM(
+              (CASE WHEN leg.type IN ('expense', 'transfer')
+                     AND a.type IS NOT NULL
+                     AND a.type NOT IN \(GRDBAnalysisRepository.investmentAccountTypes)
+                    THEN leg.quantity ELSE 0 END)
+            - (CASE WHEN leg.type IN ('expense', 'transfer')
+                     AND leg.earmark_id IS NOT NULL
+                    THEN leg.quantity ELSE 0 END)
+          )                                              AS expense_qty,
+          SUM(CASE WHEN leg.type IN ('income', 'trade')
+                    AND a.type IN \(GRDBAnalysisRepository.investmentAccountTypes)
+                   THEN leg.quantity ELSE 0 END)        AS investment_income_qty,
+          SUM(CASE WHEN leg.type IN ('expense', 'transfer')
+                    AND a.type IN \(GRDBAnalysisRepository.investmentAccountTypes)
+                   THEN leg.quantity ELSE 0 END)        AS investment_expense_qty\(postedColumns)
+      FROM transaction_leg leg
+      JOIN "transaction"    t ON leg.transaction_id = t.id
+      LEFT JOIN account     a ON leg.account_id = a.id
+      WHERE t.recur_period IS NULL
+        AND (\(after) IS NULL OR t.date >= \(after))
+      GROUP BY day, leg.instrument_id
+      ORDER BY day ASC, leg.instrument_id ASC
+      """
   }
 }
 
-/// File-private SQL for the per-(day, instrument) aggregation. The
-/// query's plan shape (index usage, absence of full-table scans) is
-/// pinned by
-/// `AnalysisAggregationPlanPinningTests.fetchIncomeAndExpenseUsesTypeAccountIndex`;
-/// structural changes here (WHERE predicates, JOIN reorders, GROUP BY)
-/// should be reflected in that test so the plan stays under EXPLAIN.
-private let incomeAndExpenseAggregationSQL = """
-  SELECT
-      DATE(t.date)         AS day,
-      leg.instrument_id    AS instrument_id,
-      SUM(
-          (CASE WHEN leg.type IN ('income', 'trade')
-                 AND a.type IS NOT NULL
-                 AND a.type NOT IN (\(GRDBAnalysisRepository.investmentLikeTypesSQLList))
-                THEN leg.quantity ELSE 0 END)
-        - (CASE WHEN leg.type IN ('income', 'trade')
-                 AND leg.earmark_id IS NOT NULL
-                THEN leg.quantity ELSE 0 END)
-      )                                              AS income_qty,
-      SUM(
-          (CASE WHEN leg.type IN ('expense', 'transfer')
-                 AND a.type IS NOT NULL
-                 AND a.type NOT IN (\(GRDBAnalysisRepository.investmentLikeTypesSQLList))
-                THEN leg.quantity ELSE 0 END)
-        - (CASE WHEN leg.type IN ('expense', 'transfer')
-                 AND leg.earmark_id IS NOT NULL
-                THEN leg.quantity ELSE 0 END)
-      )                                              AS expense_qty,
-      SUM(CASE WHEN leg.type IN ('income', 'trade')
-                AND a.type IN (\(GRDBAnalysisRepository.investmentLikeTypesSQLList))
-               THEN leg.quantity ELSE 0 END)        AS investment_income_qty,
-      SUM(CASE WHEN leg.type IN ('expense', 'transfer')
-                AND a.type IN (\(GRDBAnalysisRepository.investmentLikeTypesSQLList))
-               THEN leg.quantity ELSE 0 END)        AS investment_expense_qty
-  FROM transaction_leg leg
-  JOIN "transaction"    t ON leg.transaction_id = t.id
-  LEFT JOIN account     a ON leg.account_id = a.id
-  WHERE t.recur_period IS NULL
-    AND (:after IS NULL OR t.date >= :after)
-  GROUP BY day, leg.instrument_id
-  ORDER BY day ASC
+/// Only posted income and expenses on accounts can explain changes in their balances.
+/// Keep zero rows for days with transfers and other balance-only activity so
+/// their financial months can still show a change in available funds.
+/// The correlated lookup seeks the legs of one transaction. Without the index
+/// constraint, SQLite can scan every transfer leg for each current-account leg.
+private let postedIncomeAndExpenseColumns: SQL = """
+  , SUM(CASE WHEN leg.type = 'income'
+                AND leg.account_id IS NOT NULL
+                AND COALESCE(a.type, '') NOT IN \(GRDBAnalysisRepository.investmentAccountTypes)
+               THEN leg.quantity ELSE 0 END) AS posted_income_qty,
+      SUM(CASE WHEN leg.type = 'expense'
+                AND leg.account_id IS NOT NULL
+                AND COALESCE(a.type, '') NOT IN \(GRDBAnalysisRepository.investmentAccountTypes)
+               THEN leg.quantity ELSE 0 END) AS posted_expense_qty,
+      SUM(CASE WHEN leg.type = 'income' AND a.type IN \(GRDBAnalysisRepository.investmentAccountTypes)
+               THEN leg.quantity ELSE 0 END) AS posted_investment_income_qty,
+      SUM(CASE WHEN leg.type = 'expense' AND a.type IN \(GRDBAnalysisRepository.investmentAccountTypes)
+               THEN leg.quantity ELSE 0 END) AS posted_investment_expense_qty,
+      SUM(CASE WHEN leg.type = 'transfer'
+                AND a.type NOT IN \(GRDBAnalysisRepository.investmentAccountTypes)
+                AND EXISTS (
+                  SELECT 1 FROM transaction_leg counterpart INDEXED BY leg_by_transaction
+                  JOIN account investment ON investment.id = counterpart.account_id
+                  WHERE counterpart.transaction_id = leg.transaction_id
+                    AND counterpart.type = 'transfer'
+                    AND counterpart.quantity != 0
+                    AND investment.type IN \(GRDBAnalysisRepository.investmentAccountTypes)
+                )
+               THEN leg.quantity ELSE 0 END) AS posted_investment_transfer_qty
   """

@@ -66,21 +66,25 @@ struct AnalysisStoreClipTests {
     #expect(AnalysisStore.clipBreakdown(rows, historyMonths: 0, now: now).count == 2)
   }
 
-  @Test("income/expense clips to the display window")
-  func clipsIncomeExpense() {
-    let rows = ["202506", "202606"].map {
-      InsightTestSupport.monthly(month: $0, income: 0, expense: 0)
-    }
-    let clipped = AnalysisStore.clipIncomeExpense(rows, historyMonths: 3, now: now)
-    #expect(clipped.map(\.month) == ["202606"])
+  @Test("Monthly balance changes clip to the display window")
+  func clipsMonthlyBalanceChanges() {
+    let rows = ["202506", "202606"].map(monthlyBalanceChange)
+    let clipped = AnalysisStore.clipMonthlyBalanceChanges(rows, historyMonths: 3, now: now)
+    #expect(clipped.map(\.period.month) == ["202606"])
   }
 
-  @Test("income/expense All (0) returns everything")
-  func clipsIncomeExpenseAll() {
-    let rows = ["202506", "202606"].map {
-      InsightTestSupport.monthly(month: $0, income: 0, expense: 0)
-    }
-    #expect(AnalysisStore.clipIncomeExpense(rows, historyMonths: 0, now: now).count == 2)
+  @Test("The All filter keeps every monthly balance change")
+  func keepsAllMonthlyBalanceChanges() {
+    let rows = ["202506", "202606"].map(monthlyBalanceChange)
+    #expect(AnalysisStore.clipMonthlyBalanceChanges(rows, historyMonths: 0, now: now).count == 2)
+  }
+
+  private func monthlyBalanceChange(_ month: String) -> MonthlyBalanceChange {
+    let period = MonthlyBalancePeriod(month: month, interval: now..<now, isCurrent: false)
+    return MonthlyBalanceChange(
+      period: period, opening: nil,
+      closing: MonthlyBalanceClosing(currentFunds: nil, fundedEarmarks: nil, netWorth: nil),
+      postedFlows: nil, investmentTransfers: nil)
   }
 
   @Test("balances clip by date but always keep forecast rows")
@@ -142,6 +146,31 @@ struct AnalysisStoreCacheGateTests {
     store.historyMonths = 3
     await store.loadAll()
     #expect(await repo.loadCount == 1)
+  }
+
+  @Test("Missing graph balances do not invalidate a completed load")
+  func cachesCompletedLoadWithoutGraphBalances() async throws {
+    let month = InsightTestSupport.monthly(month: "202611", income: 5_000, expense: -3_000)
+    let repo = RecordingAnalysisRepository(balances: [], postedFlows: [month])
+    let store = AnalysisStore(
+      repository: repo, conversionService: FakeConversionService.passthrough,
+      defaults: try makeDefaults())
+    await store.loadAll()
+    await store.loadAll()
+
+    #expect(await repo.loadCount == 1)
+  }
+
+  @Test("A completely empty analysis can reload after profile import")
+  func reloadsEmptyAnalysis() async throws {
+    let repo = RecordingAnalysisRepository(balances: [])
+    let store = AnalysisStore(
+      repository: repo, conversionService: FakeConversionService.passthrough,
+      defaults: try makeDefaults())
+    await store.loadAll()
+    await store.loadAll()
+
+    #expect(await repo.loadCount == 2)
   }
 
   @Test("widening beyond the cache refetches")

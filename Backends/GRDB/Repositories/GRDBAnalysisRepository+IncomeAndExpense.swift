@@ -44,6 +44,8 @@ extension GRDBAnalysisRepository {
     /// Investment layer, expense side: expense/transfer legs on
     /// investment-like accounts.
     let investmentExpenseQty: Int64
+    /// Net current-account transfer legs on transactions involving investments.
+    var investmentTransferQty: Int64 = 0
   }
 
   /// Pair of SQL output rows and the instrument lookup. The lookup is
@@ -56,6 +58,17 @@ extension GRDBAnalysisRepository {
   struct IncomeAndExpenseAggregation: Sendable {
     let rows: [IncomeAndExpenseRow]
     let instrumentMap: [String: Instrument]
+  }
+
+  struct MonthlyFlowAggregation: Sendable {
+    let reserveAdjusted: IncomeAndExpenseAggregation
+    let posted: IncomeAndExpenseAggregation?
+  }
+
+  struct MonthlyFlowTotals: Sendable {
+    let reserveAdjusted: [MonthlyIncomeExpense]
+    let posted: [MonthlyIncomeExpense]
+    var investmentTransfers: [String: MonthlyBalanceChange.InvestmentTransfers] = [:]
   }
 
   /// Diagnostic context passed to the conversion-failure handler so
@@ -119,13 +132,72 @@ extension GRDBAnalysisRepository {
   ) async throws -> [MonthlyIncomeExpense] {
     let plan = Self.planIncomeAndExpense(
       aggregation: aggregation, profileInstrument: profileInstrument)
+    let outcomes = try await conversionService.convertResultBatch(plan.requests)
+    return try Self.foldMonthlyFlows(
+      plan,
+      outcomes: outcomes[...],
+      profileInstrument: profileInstrument,
+      monthEnd: monthEnd,
+      handlers: handlers)
+  }
+
+  /// Price the posted and reserve-adjusted columns in one batch so both
+  /// share each instrument-day lookup, including unsuccessful lookups.
+  @concurrent
+  static func assembleMonthlyFlows(
+    aggregation: MonthlyFlowAggregation,
+    profileInstrument: Instrument,
+    conversionService: any InstrumentConversionService,
+    monthEnd: Int,
+    handlers: IncomeAndExpenseHandlers
+  ) async throws -> MonthlyFlowTotals {
+    guard let postedAggregation = aggregation.posted else {
+      let reserveMonths = try await Self.assembleIncomeAndExpense(
+        aggregation: aggregation.reserveAdjusted,
+        profileInstrument: profileInstrument,
+        conversionService: conversionService,
+        monthEnd: monthEnd,
+        handlers: handlers)
+      return MonthlyFlowTotals(reserveAdjusted: reserveMonths, posted: [])
+    }
+    let reserveAdjusted = Self.planIncomeAndExpense(
+      aggregation: aggregation.reserveAdjusted, profileInstrument: profileInstrument)
+    let posted = Self.planIncomeAndExpense(
+      aggregation: postedAggregation, profileInstrument: profileInstrument)
+    let transfers = Self.planInvestmentTransfers(posted, target: profileInstrument)
+    let split = reserveAdjusted.requests.count
+    let transferStart = split + posted.requests.count
+    let outcomes = try await conversionService.convertResultBatch(
+      reserveAdjusted.requests + posted.requests + transfers)
+    let reserveMonths = try Self.foldMonthlyFlows(
+      reserveAdjusted,
+      outcomes: outcomes[..<split],
+      profileInstrument: profileInstrument,
+      monthEnd: monthEnd,
+      handlers: handlers)
+    let postedMonths = try Self.foldMonthlyFlows(
+      posted,
+      outcomes: outcomes[split..<transferStart],
+      profileInstrument: profileInstrument,
+      monthEnd: monthEnd,
+      handlers: handlers)
+    let investmentTransfers = try Self.foldInvestmentTransfers(
+      transfers, outcomes: outcomes[transferStart...], monthEnd: monthEnd, handlers: handlers)
+    return MonthlyFlowTotals(
+      reserveAdjusted: reserveMonths, posted: postedMonths, investmentTransfers: investmentTransfers
+    )
+  }
+
+  private static func foldMonthlyFlows(
+    _ plan: IncomeAndExpensePlan,
+    outcomes: ArraySlice<BatchConversionOutcome>,
+    profileInstrument: Instrument,
+    monthEnd: Int,
+    handlers: IncomeAndExpenseHandlers
+  ) throws -> [MonthlyIncomeExpense] {
     for dayString in plan.unparseableDays {
       handlers.handleUnparseableDay(dayString)
     }
-    // One batched conversion for every parseable row's non-zero columns;
-    // `CancellationError` propagates straight out (never reaching the
-    // per-row failure path).
-    let outcomes = try await conversionService.convertResultBatch(plan.requests)
 
     var buckets: [String: MonthBucket] = [:]
     var firstUnexpectedError: Error?
@@ -134,11 +206,11 @@ extension GRDBAnalysisRepository {
     // rows in the month converted — and a month whose rows ALL skipped
     // still emits a zeroed placeholder bucket spanning the failing days.
     var unavailable = UnavailableMonthTracker()
-    var cursor = 0
+    var cursor = outcomes.startIndex
     for planned in plan.parsedRows {
       let row = planned.row
       let day = planned.day
-      let slice = Array(outcomes[cursor..<cursor + planned.tags.count])
+      let slice = outcomes[cursor..<cursor + planned.tags.count]
       cursor += planned.tags.count
       let converted: ConvertedRowSums
       do {
@@ -239,13 +311,9 @@ extension GRDBAnalysisRepository {
 
   /// Apply one converted row's four sums into a month bucket.
   ///
-  /// `income`/`expense` are the available-funds base (the SQL has already
-  /// folded in the earmark reserve adjustment, so a refund — a
-  /// positive-quantity `.expense` leg — still reduces the negative expense
-  /// total; see `AnalysisIncomeExpenseTests.expenseRefundsReduceTotal`).
-  /// `investmentIncome`/`investmentExpense` are the investment layer.
-  /// Both legs of a transfer/trade already carry their own sign in the
-  /// SQL sums, so they net within their column with no extra handling.
+  /// Each query assigns its signed amounts to the four columns before
+  /// conversion. Accumulation preserves these signs for both posted flows
+  /// and reserve-adjusted flows.
   private static func applyConvertedRow(
     _ row: ConvertedRowSums,
     into bucket: inout MonthBucket

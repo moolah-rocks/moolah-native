@@ -77,7 +77,7 @@ extension GRDBAnalysisRepository {
     after: Date?
   ) async throws -> ExpenseBreakdownAggregation {
     try await database.read { database -> ExpenseBreakdownAggregation in
-      let sql = """
+      let query: SQL = """
         SELECT DATE(t.date)        AS day,
                leg.category_id     AS category_id,
                leg.instrument_id   AS instrument_id,
@@ -87,12 +87,11 @@ extension GRDBAnalysisRepository {
         WHERE t.recur_period IS NULL
           AND leg.type = 'expense'
           AND leg.category_id IS NOT NULL
-          AND (:after IS NULL OR t.date >= :after)
+          AND (\(after) IS NULL OR t.date >= \(after))
         GROUP BY day, category_id, instrument_id
         ORDER BY day ASC, category_id ASC
         """
-      let arguments: StatementArguments = ["after": after]
-      let sqlRows = try Row.fetchAll(database, sql: sql, arguments: arguments)
+      let sqlRows = try SQLRequest<Row>(literal: query).fetchAll(database)
       var rows: [ExpenseBreakdownRow] = []
       rows.reserveCapacity(sqlRows.count)
       for row in sqlRows {
