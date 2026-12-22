@@ -22,8 +22,9 @@ extension GRDBTransactionRepository {
 
   /// Clears a single leg's deletion intent (the in-place update upsert path).
   static func clearLegDeletionIntent(_ legId: UUID, in database: Database) throws {
-    try DeletionJournal.clearDataDeletion(
-      recordName: TransactionLegRow.recordName(for: legId), in: database)
+    let recordName = TransactionLegRow.recordName(for: legId)
+    try DeletionJournal.clearDataDeletion(recordName: recordName, in: database)
+    try DeletionJournal.clearDataTombstone(recordName: recordName, in: database)
   }
 
   /// Records durable deletion intents for a header and its legs, in the SAME
@@ -41,12 +42,14 @@ extension GRDBTransactionRepository {
     }
   }
 
-  /// Records a durable deletion intent for a single leg (issue #1090).
+  /// Records the deletion to replay and the local protection against stale
+  /// saves after acknowledgement, atomically with removing the leg.
   static func recordLegDeletion(_ legId: UUID, in database: Database) throws {
+    let recordName = TransactionLegRow.recordName(for: legId)
+    let date = Date()
     try DeletionJournal.recordDataDeletion(
-      recordName: TransactionLegRow.recordName(for: legId),
-      recordType: TransactionLegRow.recordType,
-      at: Date(),
-      in: database)
+      recordName: recordName, recordType: TransactionLegRow.recordType, at: date, in: database)
+    try DeletionJournal.recordDataTombstone(
+      recordName: recordName, recordType: TransactionLegRow.recordType, at: date, in: database)
   }
 }

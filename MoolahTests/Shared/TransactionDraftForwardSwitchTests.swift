@@ -23,14 +23,16 @@ struct TransactionDraftForwardSwitchTests {
     var draft = TransactionDraft(accountId: acctA, instrument: aud)
     draft.legDrafts = [
       TransactionDraft.LegDraft(
-        type: .income, accountId: acctA, amountText: "3500",
+        legId: UUID(), type: .income, accountId: acctA, amountText: "3500",
         categoryId: nil, categoryText: "", earmarkId: nil, instrument: aud)
     ]
+    let carriedId = draft.relevantLeg.legId
     draft.switchToTrade(accounts: accountsAUD())
     #expect(draft.legDrafts.count == 2)
     #expect(draft.legDrafts.allSatisfy { $0.type == .trade })
     let receivedIndex = try #require(draft.receivedLegIndex)
     let received = draft.legDrafts[receivedIndex]
+    #expect(received.legId == carriedId)
     #expect(received.amountText == "3500")
     #expect(received.instrument == aud)
     let paidIndex = try #require(draft.paidLegIndex)
@@ -47,14 +49,16 @@ struct TransactionDraftForwardSwitchTests {
     var draft = TransactionDraft(accountId: acctA, instrument: aud)
     draft.legDrafts = [
       TransactionDraft.LegDraft(
-        type: .expense, accountId: acctA, amountText: "300",
+        legId: UUID(), type: .expense, accountId: acctA, amountText: "300",
         categoryId: nil, categoryText: "", earmarkId: nil, instrument: aud)
     ]
+    let carriedId = draft.relevantLeg.legId
     draft.switchToTrade(accounts: accountsAUD())
     let paidIndex = try #require(draft.paidLegIndex)
     let receivedIndex = try #require(draft.receivedLegIndex)
     let paid = draft.legDrafts[paidIndex]
     let received = draft.legDrafts[receivedIndex]
+    #expect(paid.legId == carriedId)
     #expect(paid.amountText == "-300")
     #expect(received.amountText == "0")
   }
@@ -64,14 +68,16 @@ struct TransactionDraftForwardSwitchTests {
     var draft = TransactionDraft(accountId: acctA, instrument: aud)
     draft.legDrafts = [
       TransactionDraft.LegDraft(
-        type: .transfer, accountId: acctA, amountText: "500",
+        legId: UUID(), type: .transfer, accountId: acctA, amountText: "500",
         categoryId: nil, categoryText: "", earmarkId: nil, instrument: aud),
       TransactionDraft.LegDraft(
-        type: .transfer, accountId: acctB, amountText: "500",
+        legId: UUID(), type: .transfer, accountId: acctB, amountText: "500",
         categoryId: nil, categoryText: "", earmarkId: nil, instrument: aud),
     ]
+    let carriedId = draft.relevantLeg.legId
     draft.switchToTrade(accounts: accountsAUD())
     #expect(draft.legDrafts.count == 2)
+    #expect(draft.legDrafts.first?.legId == carriedId)
     #expect(draft.legDrafts.allSatisfy { $0.accountId == acctA })
     #expect(draft.legDrafts.allSatisfy { $0.type == .trade })
   }

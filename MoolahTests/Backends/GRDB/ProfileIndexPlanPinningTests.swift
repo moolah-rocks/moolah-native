@@ -20,10 +20,9 @@ import Testing
 ///    `GRDBProfileIndexRepository.profile(forID:)` (every session-open)
 ///    and `mergeDataFormatVersionSync` (every sync-merge). Must use the
 ///    table's primary key.
-/// 3. `deletion_journal` ordered by `queued_at` — the start-time
-///    deletion-journal replay sweep (`DeletionJournal.allEntries(in:)`,
-///    issue #1090 / #1097). Must hit `deletion_journal_by_queued_at`
-///    and avoid a temp B-tree sort.
+/// 3. `deletion_journal` filtered by replay zone and ordered by `queued_at`
+///    (`DeletionJournal.entries(in:zoneName:)`). Must use the primary-key
+///    zone prefix so only pending intents are sorted.
 @Suite("Profile-index GRDB query plans")
 struct ProfileIndexPlanPinningTests {
   /// `PlanPinningTestHelpers.makeDatabase` opens the per-profile
@@ -80,19 +79,18 @@ struct ProfileIndexPlanPinningTests {
     #expect(!detail.contains("SCAN"))
   }
 
-  @Test("allEntries ORDER BY queued_at uses deletion_journal_by_queued_at index")
-  func deletionJournalOrderByQueuedAtUsesIndex() throws {
+  @Test("Replay searches deletion_journal by its zone primary-key prefix")
+  func deletionJournalReplayUsesPrimaryKey() throws {
     let database = try makeDatabase()
     let detail = try PlanPinningTestHelpers.planDetail(
       database,
       query: """
         SELECT zone_name, record_name, record_type, queued_at
-        FROM deletion_journal ORDER BY queued_at
-        """)
-    // `DeletionJournal.allEntries(in:)` runs at every engine start to drive the
-    // deletion-journal replay (issue #1090 / #1097); pinning the index prevents
-    // a future schema edit from regressing it to a temp-B-tree sort.
-    #expect(detail.contains("USING INDEX deletion_journal_by_queued_at"))
-    #expect(!detail.contains("USE TEMP B-TREE"))
+        FROM deletion_journal WHERE zone_name = ? ORDER BY queued_at
+        """,
+      arguments: [DeletionJournal.profileIndexZoneName])
+    // The primary key restricts the sort to the replay zone's pending rows.
+    #expect(detail.contains("SEARCH deletion_journal USING PRIMARY KEY"))
+    #expect(!detail.contains("SCAN deletion_journal"))
   }
 }

@@ -42,7 +42,6 @@ extension TransactionDraft {
   mutating func appendFee(defaultInstrument: Instrument) {
     legDrafts.append(
       LegDraft(
-        legId: nil,
         type: .expense,
         accountId: paidLegIndex.flatMap { legDrafts[$0].accountId },
         amountText: "0",
@@ -102,13 +101,16 @@ extension TransactionDraft {
     let acct = existing.accountId
     let acctInstrument =
       acct.flatMap { accounts.by(id: $0) }?.instrument ?? existing.instrument
-    let carriedText = Self.adjustAmountText(
-      existing.amountText, from: existing.type, to: .trade)
-
-    let carried = Self.tradeLeg(
-      accountId: acct, amountText: carriedText, instrument: existing.instrument)
-    let blank = Self.tradeLeg(
-      accountId: acct, amountText: "0", instrument: acctInstrument)
+    let carried = Self.retypedLeg(existing, as: .trade)
+    let blank = LegDraft(
+      type: .trade,
+      accountId: acct,
+      amountText: "0",
+      categoryId: nil,
+      categoryText: "",
+      earmarkId: nil,
+      instrument: acctInstrument
+    )
 
     // Income's positive leg becomes Received; everything else (Expense,
     // Transfer-after-counterpart-drop) becomes Paid. Counterpart transfer
@@ -117,24 +119,6 @@ extension TransactionDraft {
     legDrafts = isReceivedFromIncome ? [blank, carried] : [carried, blank]
     relevantLegIndex = 0
     isCustom = false
-  }
-
-  /// Builds a fresh `.trade` `LegDraft` with no category or earmark, used by
-  /// the forward switch helpers. Trade legs are constrained to no category
-  /// or earmark per design §1.2.
-  private static func tradeLeg(
-    accountId: UUID?, amountText: String, instrument: Instrument?
-  ) -> LegDraft {
-    LegDraft(
-      legId: nil,
-      type: .trade,
-      accountId: accountId,
-      amountText: amountText,
-      categoryId: nil,
-      categoryText: "",
-      earmarkId: nil,
-      instrument: instrument
-    )
   }
 }
 
@@ -157,9 +141,11 @@ extension TransactionDraft {
 
     switch target {
     case .income:
-      applyIncomeLeg(from: receivedLeg)
+      legDrafts = [Self.retypedLeg(receivedLeg, as: .income)]
+      relevantLegIndex = 0
     case .expense:
-      applyExpenseLeg(from: paidLeg)
+      legDrafts = [Self.retypedLeg(paidLeg, as: .expense)]
+      relevantLegIndex = 0
     case .transfer:
       applyTransferLegs(paidLeg: paidLeg, accounts: accounts)
     case .openingBalance, .trade, .none:
@@ -170,57 +156,17 @@ extension TransactionDraft {
     isCustom = false
   }
 
-  private mutating func applyIncomeLeg(from source: LegDraft) {
-    legDrafts = [
-      LegDraft(
-        legId: nil,
-        type: .income,
-        accountId: source.accountId,
-        amountText: Self.adjustAmountText(source.amountText, from: .trade, to: .income),
-        categoryId: nil,
-        categoryText: "",
-        earmarkId: nil,
-        instrument: source.instrument)
-    ]
-    relevantLegIndex = 0
-  }
-
-  private mutating func applyExpenseLeg(from source: LegDraft) {
-    legDrafts = [
-      LegDraft(
-        legId: nil,
-        type: .expense,
-        accountId: source.accountId,
-        amountText: Self.adjustAmountText(source.amountText, from: .trade, to: .expense),
-        categoryId: nil,
-        categoryText: "",
-        earmarkId: nil,
-        instrument: source.instrument)
-    ]
-    relevantLegIndex = 0
-  }
-
   private mutating func applyTransferLegs(paidLeg: LegDraft, accounts: Accounts) {
-    let primaryText = Self.adjustAmountText(paidLeg.amountText, from: .trade, to: .transfer)
+    let primary = Self.retypedLeg(paidLeg, as: .transfer)
     let other = accounts.sidebarOrdered(excluding: paidLeg.accountId).first
     let counterpart = LegDraft(
-      legId: nil,
       type: .transfer,
       accountId: other?.id,
-      amountText: negatedAmountText(primaryText),
+      amountText: negatedAmountText(primary.amountText),
       categoryId: nil,
       categoryText: "",
       earmarkId: nil,
       instrument: other?.instrument ?? paidLeg.instrument)
-    let primary = LegDraft(
-      legId: nil,
-      type: .transfer,
-      accountId: paidLeg.accountId,
-      amountText: primaryText,
-      categoryId: nil,
-      categoryText: "",
-      earmarkId: nil,
-      instrument: paidLeg.instrument)
     legDrafts = [primary, counterpart]
     relevantLegIndex = 0
   }
@@ -289,5 +235,19 @@ extension TransactionDraft {
       decimalPlaces = 0
     }
     return negated.formatted(.number.precision(.fractionLength(decimalPlaces)).grouping(.never))
+  }
+}
+
+extension TransactionDraft {
+  /// Carries the existing leg's identity and import metadata through a mode
+  /// change, with the same signed quantity and cleared category and earmark.
+  private static func retypedLeg(_ source: LegDraft, as type: TransactionType) -> LegDraft {
+    var leg = source
+    leg.amountText = adjustAmountText(source.amountText, from: source.type, to: type)
+    leg.type = type
+    leg.categoryId = nil
+    leg.categoryText = ""
+    leg.earmarkId = nil
+    return leg
   }
 }

@@ -24,12 +24,12 @@ extension SyncCoordinator {
   ///
   /// Pure + `nonisolated static` so the sentinel→real-zone mapping is unit
   /// tested without a live `CKSyncEngine`.
-  nonisolated static func dataZoneDeletionReplayIDs(
+  nonisolated static func dataZoneDeletionReplayEntries(
     _ entries: [DeletionJournalRow], dataZoneID: CKRecordZone.ID
-  ) -> [CKRecord.ID] {
+  ) -> [(id: CKRecord.ID, entry: DeletionJournalRow)] {
     entries.compactMap { entry in
       guard entry.zoneName == DeletionJournal.profileDataSentinelZone else { return nil }
-      return CKRecord.ID(recordName: entry.recordName, zoneID: dataZoneID)
+      return (CKRecord.ID(recordName: entry.recordName, zoneID: dataZoneID), entry)
     }
   }
 
@@ -38,12 +38,12 @@ extension SyncCoordinator {
   /// `profile-index` zone name already, so resolution is a direct map onto the
   /// supplied `indexZoneID`; a stray sentinel entry (which has no meaning in
   /// the index DB) is skipped.
-  nonisolated static func indexZoneDeletionReplayIDs(
+  nonisolated static func indexZoneDeletionReplayEntries(
     _ entries: [DeletionJournalRow], indexZoneID: CKRecordZone.ID
-  ) -> [CKRecord.ID] {
+  ) -> [(id: CKRecord.ID, entry: DeletionJournalRow)] {
     entries.compactMap { entry in
       guard entry.zoneName == DeletionJournal.profileIndexZoneName else { return nil }
-      return CKRecord.ID(recordName: entry.recordName, zoneID: indexZoneID)
+      return (CKRecord.ID(recordName: entry.recordName, zoneID: indexZoneID), entry)
     }
   }
 }
@@ -114,14 +114,12 @@ extension SyncCoordinator {
     var readFailed = false
 
     do {
-      let indexEntries = try await readDeletionJournal(in: containerManager.profileIndexDatabase)
-      for id in Self.indexZoneDeletionReplayIDs(
+      let indexEntries = try await readDeletionJournal(
+        in: containerManager.profileIndexDatabase, zoneName: DeletionJournal.profileIndexZoneName)
+      for (id, entry) in Self.indexZoneDeletionReplayEntries(
         indexEntries, indexZoneID: profileIndexHandler.zoneID)
       {
-        resolved[id] = ReplayedDeletionRef(
-          origin: .index,
-          journalZoneName: DeletionJournal.profileIndexZoneName,
-          recordName: id.recordName)
+        resolved[id] = ReplayedDeletionRef(origin: .index, entry: entry)
       }
     } catch {
       logger.error(
@@ -132,15 +130,13 @@ extension SyncCoordinator {
     for profileId in await containerManager.allProfileIds() {
       do {
         let database = try containerManager.database(for: profileId)
-        let entries = try await readDeletionJournal(in: database)
+        let entries = try await readDeletionJournal(
+          in: database, zoneName: DeletionJournal.profileDataSentinelZone)
         let dataZoneID = CKRecordZone.ID(
           zoneName: DeletionJournal.dataZoneName(for: profileId),
           ownerName: CKCurrentUserDefaultName)
-        for id in Self.dataZoneDeletionReplayIDs(entries, dataZoneID: dataZoneID) {
-          resolved[id] = ReplayedDeletionRef(
-            origin: .profileData(profileId),
-            journalZoneName: DeletionJournal.profileDataSentinelZone,
-            recordName: id.recordName)
+        for (id, entry) in Self.dataZoneDeletionReplayEntries(entries, dataZoneID: dataZoneID) {
+          resolved[id] = ReplayedDeletionRef(origin: .profileData(profileId), entry: entry)
         }
       } catch {
         logger.error(
@@ -194,7 +190,7 @@ extension SyncCoordinator {
     // not after a stop cancelled them) — re-tracking on the next start is safe,
     // dropping the tracking while a row lingers is not.
     guard !Task.isCancelled else { return }
-    for id in confirmed.keys {
+    for (id, ref) in confirmed where replayedDeletionsInFlight[id] == ref {
       replayedDeletionsInFlight.removeValue(forKey: id)
     }
     // A recovery session settles once its replayed deletions are all confirmed
@@ -235,21 +231,21 @@ extension SyncCoordinator {
   private func clearJournalRows(
     for confirmed: [CKRecord.ID: ReplayedDeletionRef]
   ) async {
-    var indexKeys: [(zoneName: String, recordName: String)] = []
-    var dataKeysByProfile: [UUID: [(zoneName: String, recordName: String)]] = [:]
+    var indexEntries: [DeletionJournalRow] = []
+    var dataEntriesByProfile: [UUID: [DeletionJournalRow]] = [:]
     for ref in confirmed.values {
       switch ref.origin {
       case .index:
-        indexKeys.append((ref.journalZoneName, ref.recordName))
+        indexEntries.append(ref.entry)
       case .profileData(let profileId):
-        dataKeysByProfile[profileId, default: []].append((ref.journalZoneName, ref.recordName))
+        dataEntriesByProfile[profileId, default: []].append(ref.entry)
       }
     }
 
-    if !indexKeys.isEmpty {
-      await clearDeletionJournal(indexKeys, in: containerManager.profileIndexDatabase)
+    if !indexEntries.isEmpty {
+      await clearDeletionJournal(indexEntries, in: containerManager.profileIndexDatabase)
     }
-    for (profileId, keys) in dataKeysByProfile {
+    for (profileId, entries) in dataEntriesByProfile {
       guard !Task.isCancelled else { return }
       let database: DatabaseQueue
       do {
@@ -260,26 +256,27 @@ extension SyncCoordinator {
         )
         continue
       }
-      await clearDeletionJournal(keys, in: database)
+      await clearDeletionJournal(entries, in: database)
     }
   }
 
-  /// Reads every deletion-journal row in `database` off the MainActor. Throws on
+  /// Reads replayable deletion-journal rows in `database` off the MainActor. Throws on
   /// a read error so the caller can tell "no tombstones" (`[]`) from "could not
   /// read" — the recovery shield must fail closed on the latter rather than
   /// proceed with an incomplete snapshot.
-  private func readDeletionJournal(in database: DatabaseQueue) async throws -> [DeletionJournalRow]
-  {
-    try await database.read { try DeletionJournal.allEntries(in: $0) }
+  private func readDeletionJournal(
+    in database: DatabaseQueue, zoneName: String
+  ) async throws -> [DeletionJournalRow] {
+    try await database.read { try DeletionJournal.entries(in: $0, zoneName: zoneName) }
   }
 
   /// Clears the given journal rows in `database` off the MainActor. Best-effort:
   /// a failed clear only costs a redundant (idempotent) replay next start.
   private func clearDeletionJournal(
-    _ keys: [(zoneName: String, recordName: String)], in database: DatabaseQueue
+    _ entries: [DeletionJournalRow], in database: DatabaseQueue
   ) async {
     do {
-      try await database.write { try DeletionJournal.clear(keys, in: $0) }
+      try await database.write { try DeletionJournal.confirm(entries, in: $0) }
     } catch {
       logger.error(
         "Clear-on-confirm journal write failed: \(error, privacy: .public) — rows will replay (idempotent) next start"
@@ -288,15 +285,12 @@ extension SyncCoordinator {
   }
 }
 
-/// Where a replayed deletion's journal row lives, so the clear-on-confirm sweep
-/// can delete the right row once its `.deleteRecord` is acked (issue #1090).
-/// `journalZoneName` is the value stored IN the row — the `@profile-data`
-/// sentinel for per-profile data entries, the real `profile-index` for index
-/// entries — NOT the resolved CloudKit zone.
+/// The owning database and exact journal row replayed for a pending deletion.
+/// Matching that snapshot on acknowledgement protects a later deletion of the
+/// same record that was queued after the original intent was cleared.
 struct ReplayedDeletionRef: Sendable, Equatable {
   let origin: ReplayedDeletionOrigin
-  let journalZoneName: String
-  let recordName: String
+  let entry: DeletionJournalRow
 }
 
 /// Which database a replayed deletion's journal row lives in.

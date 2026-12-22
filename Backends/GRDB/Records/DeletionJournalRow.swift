@@ -1,34 +1,35 @@
 import Foundation
 import GRDB
 
-/// One persisted deletion intent (issue #1090). Written inside the same
-/// `database.write` that deletes a synced local row, replayed as a
-/// `.deleteRecord` on engine start, and cleared on confirmation or when the
-/// record is re-created with the same id. Because it lives in GRDB (not the
-/// CKSyncEngine state blob) it survives a sync-state reset, so a deletion is
-/// never lost to engine-down timing or a state reset.
-///
-/// Keyed by `(zoneName, recordName)` — 1:1 with a `CKRecord.ID` — so
-/// re-deleting is idempotent.
-struct DeletionJournalRow: Codable, Sendable {
+/// A local deletion marker. Replayable intents are written with the row delete,
+/// survive sync-state resets and are cleared on confirmation or local restoration.
+/// Local-only tombstones suppress delayed saves and survive confirmation. Leg
+/// tombstones are retained for the profile lifetime or until explicit local
+/// restoration of that ID, and bulk profile teardown clears both row classes.
+/// `(zoneName, recordName)` identifies each marker, so re-deleting is idempotent.
+struct DeletionJournalRow: Codable, Sendable, Equatable {
   static let databaseTableName = "deletion_journal"
 
-  /// `CKRecordZone.ID.zoneName`.
+  /// Real zone name or a sentinel identifying the local marker class.
   var zoneName: String
   /// `CKRecord.ID.recordName` (the prefixed `<RecordType>|<UUID>` form, or a
   /// bare string id for instruments).
   var recordName: String
-  /// The record's type — for logging / replay dispatch only.
+  /// Record type for replay dispatch and promotion of legacy leg deletions.
   var recordType: String
   /// `Date.timeIntervalSince1970` of when the intent was recorded — for
-  /// observability / ordering. A local clock value; never crosses the wire.
+  /// observability and ordering. A local clock value; never crosses the wire.
   var queuedAt: Double
+  /// Fresh local identity for each written intent, even at the same wall-clock
+  /// time. Acknowledgements match this generation before retiring the intent.
+  var localMutationToken: String
 
   enum CodingKeys: String, CodingKey {
     case zoneName = "zone_name"
     case recordName = "record_name"
     case recordType = "record_type"
     case queuedAt = "queued_at"
+    case localMutationToken = "local_mutation_token"
   }
 
   enum Columns {
@@ -36,6 +37,7 @@ struct DeletionJournalRow: Codable, Sendable {
     static let recordName = Column(CodingKeys.recordName)
     static let recordType = Column(CodingKeys.recordType)
     static let queuedAt = Column(CodingKeys.queuedAt)
+    static let localMutationToken = Column(CodingKeys.localMutationToken)
   }
 }
 
@@ -78,6 +80,9 @@ enum DeletionJournal {
   /// `profileDataSentinelZone`, entries with this zone are never replayed as
   /// CloudKit deletes; they only preserve local suppression state for records
   /// whose absence is meaningful even after the synced delete is confirmed.
+  /// Leg tombstones live for the lifetime of the profile (or until explicit
+  /// local restoration of the same ID), because delayed saves can arrive
+  /// after confirmation and a genuine new leg always receives a new UUID.
   static let profileDataLocalTombstoneZone = "@profile-data-local-tombstone"
 
   /// Records a deletion intent inside the caller's active write transaction.
@@ -94,7 +99,8 @@ enum DeletionJournal {
       zoneName: zoneName,
       recordName: recordName,
       recordType: recordType,
-      queuedAt: date.timeIntervalSince1970
+      queuedAt: date.timeIntervalSince1970,
+      localMutationToken: UUID().uuidString
     ).insert(database)
   }
 
@@ -154,8 +160,8 @@ enum DeletionJournal {
       in: database)
   }
 
-  /// Clears a per-profile local-only tombstone when the corresponding record is
-  /// re-created or saved by the server.
+  /// Clears a per-profile local-only tombstone when the record is explicitly
+  /// restored. Each record type defines which restoration paths are valid.
   static func clearDataTombstone(
     recordName: String, in database: Database
   ) throws {
@@ -173,6 +179,28 @@ enum DeletionJournal {
       .fetchCount(database) > 0
   }
 
+  /// Incoming data-zone records with either a pending deletion or a local
+  /// tombstone. The composite primary key bounds the lookup to the batch.
+  static func deletedDataRecordNames(
+    _ recordNames: [String], in database: Database
+  ) throws -> Set<String> {
+    guard !recordNames.isEmpty else { return [] }
+    let zones = [profileDataSentinelZone, profileDataLocalTombstoneZone]
+    let batchSize = max(1, database.maximumStatementArgumentCount - zones.count)
+    var deletedNames: Set<String> = []
+    for offset in stride(from: 0, to: recordNames.count, by: batchSize) {
+      let batch = recordNames[offset..<min(offset + batchSize, recordNames.count)]
+      let names =
+        try DeletionJournalRow
+        .filter(zones.contains(DeletionJournalRow.Columns.zoneName))
+        .filter(batch.contains(DeletionJournalRow.Columns.recordName))
+        .select(DeletionJournalRow.Columns.recordName, as: String.self)
+        .fetchAll(database)
+      deletedNames.formUnion(names)
+    }
+    return deletedNames
+  }
+
   /// Deletes every intent in this database. Called by the local bulk-teardown
   /// paths (sign-out / account-switch / zone purge) so a local data wipe also
   /// clears its pending deletions — otherwise stale intents would replay on the
@@ -182,13 +210,47 @@ enum DeletionJournal {
     _ = try DeletionJournalRow.deleteAll(database)
   }
 
-  /// Every recorded intent in this database, oldest first. The
-  /// `deletion_journal_by_queued_at` index backs this `ORDER BY` (no table
-  /// scan / temp sort); it runs once at engine start to drive the replay.
+  /// All journal entries for diagnostics, oldest first, including local-only
+  /// tombstones. The `deletion_journal_by_queued_at` index backs the ordering.
   static func allEntries(in database: Database) throws -> [DeletionJournalRow] {
     try DeletionJournalRow
       .order(DeletionJournalRow.Columns.queuedAt)
       .fetchAll(database)
+  }
+
+  /// Read only replayable entries for the zone. Local-only tombstones do not
+  /// need to be materialised on every sync-engine start.
+  static func entries(in database: Database, zoneName: String) throws -> [DeletionJournalRow] {
+    try DeletionJournalRow
+      .filter(DeletionJournalRow.Columns.zoneName == zoneName)
+      .order(DeletionJournalRow.Columns.queuedAt)
+      .fetchAll(database)
+  }
+
+  /// Confirms sent deletions. Legacy pending leg deletions may predate local
+  /// tombstones, so preserve their identity before dropping the replay intent.
+  static func confirm(_ replayed: [DeletionJournalRow], in database: Database) throws {
+    // The replay queue can exceed SQLite's argument limit. Confirm each
+    // composite key in the same write as retiring its replay intent, and
+    // compare the replayed row so an old ack cannot clear a later deletion.
+    for entry in replayed {
+      let current =
+        try DeletionJournalRow
+        .filter(DeletionJournalRow.Columns.zoneName == entry.zoneName)
+        .filter(DeletionJournalRow.Columns.recordName == entry.recordName)
+        .fetchOne(database)
+      guard current == entry else { continue }
+      if entry.zoneName == profileDataSentinelZone,
+        entry.recordType == TransactionLegRow.recordType
+      {
+        try recordDataTombstone(
+          recordName: entry.recordName,
+          recordType: entry.recordType,
+          at: Date(timeIntervalSince1970: entry.queuedAt),
+          in: database)
+      }
+      try clear(zoneName: entry.zoneName, recordName: entry.recordName, in: database)
+    }
   }
 
   /// Clears the intents for the given `(zoneName, recordName)` pairs (e.g. after

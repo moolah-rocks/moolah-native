@@ -61,14 +61,23 @@ final class GRDBTransactionLegRepository: @unchecked Sendable {
   func applyRemoteChangesSync(
     saved rows: [TransactionLegRow], deleted ids: [UUID], in database: Database
   ) throws {
-    for row in rows {
+    // A leg's UUID identifies one logical leg. A save of a removed UUID can
+    // arrive even after the delete was acknowledged, so only an explicit
+    // local restoration can clear its tombstone. New legs have new UUIDs.
+    let removedNames = try DeletionJournal.deletedDataRecordNames(
+      rows.map(\.recordName), in: database)
+    for row in rows where !removedNames.contains(row.recordName) {
       try row.upsert(database)
-      // D1-b (issue #1090): a peer re-creating this leg clears our stale
-      // intent; the apply-path delete below is server-originated, not journaled.
-      try DeletionJournal.clearDataDeletion(recordName: row.recordName, in: database)
     }
+    let date = Date()
     for id in ids {
       _ = try TransactionLegRow.deleteOne(database, id: id)
+      // The server-originated delete needs no upload, only local suppression.
+      try DeletionJournal.recordDataTombstone(
+        recordName: TransactionLegRow.recordName(for: id),
+        recordType: TransactionLegRow.recordType,
+        at: date,
+        in: database)
     }
   }
 

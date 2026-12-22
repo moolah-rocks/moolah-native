@@ -12,7 +12,8 @@ extension ProfileIndexSchema {
   /// Same shape as the per-profile `deletion_journal` (`ProfileSchema+DeletionJournal`):
   /// `(zone_name, record_name)` primary key, `STRICT, WITHOUT ROWID` (composite
   /// TEXT key, short rows, PK-keyed writes — §3 decision table), plus a
-  /// `queued_at` index for the start-time replay's `ORDER BY`; string-literal SQL.
+  /// `queued_at` index for chronological diagnostics; zone-filtered replay uses
+  /// the primary key and sorts matching pending intents. String-literal SQL.
   static func addDeletionJournal(_ database: Database) throws {
     try database.execute(
       sql: """
@@ -28,4 +29,15 @@ extension ProfileIndexSchema {
             ON deletion_journal(queued_at);
         """)
   }
+
+  /// Legacy intents retain an empty token. Every subsequent journal write
+  /// assigns a fresh UUID, independent of the queued-at wall clock.
+  static func addDeletionJournalMutationToken(_ database: Database) throws {
+    try database.execute(
+      sql: """
+        ALTER TABLE deletion_journal
+        ADD COLUMN local_mutation_token TEXT NOT NULL DEFAULT ''
+        """)
+  }
+
 }

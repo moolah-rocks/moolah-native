@@ -42,4 +42,29 @@ struct TransactionDraftExternalIdRoundTripTests {
     #expect(roundTripped.legs[1].externalId == "0xabc:gas")
     #expect(roundTripped.legs[1].counterpartyAddress == nil)
   }
+
+  @Test("Changing the type of a carried leg preserves its on-chain identity")
+  func tradeModeChangesPreserveExternalIdentity() throws {
+    let accounts = support.makeAccounts([support.makeAccount(id: support.accountA)])
+    let original = Transaction(
+      date: Date(timeIntervalSince1970: 1_700_000_000),
+      legs: [
+        TransactionLeg(
+          accountId: support.accountA, instrument: support.instrument,
+          quantity: -100, externalId: "0xabc:erc20:0",
+          counterpartyAddress: "0xcounterparty", type: .expense)
+      ])
+    var draft = TransactionDraft(from: original, accounts: accounts)
+    draft.switchToTrade(accounts: accounts)
+    let trade = try #require(draft.toTransaction(id: original.id))
+    #expect(trade.legs[0].externalId == original.legs[0].externalId)
+    #expect(trade.legs[0].counterpartyAddress == original.legs[0].counterpartyAddress)
+    #expect(trade.legs[1].externalId == nil)
+    #expect(trade.legs[1].counterpartyAddress == nil)
+
+    draft.switchFromTrade(to: .expense, accounts: accounts)
+    let expense = try #require(draft.toTransaction(id: original.id))
+    #expect(expense.legs == original.legs)
+  }
+
 }

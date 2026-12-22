@@ -8,7 +8,6 @@ extension TransactionDraft {
   mutating func addLeg(defaultAccountId: UUID? = nil, instrument: Instrument? = nil) {
     legDrafts.append(
       LegDraft(
-        legId: nil,
         type: .expense,
         accountId: defaultAccountId,
         amountText: "0",

@@ -53,6 +53,8 @@ import GRDB
 /// `v11_default_tax_owner`          — adds `profile.default_tax_owner_id`.
 ///   The owner row lives in the per-profile DB; the index DB keeps only the
 ///   fallback owner id needed before a profile is opened.
+/// `v12_deletion_journal_mutation_token` — adds a local causal deletion identity
+///   for acknowledgements of replayed intents.
 ///
 /// Each migration body is registered here. Once shipped, migration IDs
 /// are frozen forever; splitting later is fine, merging post-ship is
@@ -66,7 +68,7 @@ enum ProfileIndexSchema {
   /// Bumped each time a migration is added. Surfaced for open-time
   /// integrity checks; not used by `DatabaseMigrator` (which keys on
   /// the stable string IDs of registered migrations).
-  static let version = 11
+  static let version = 12
 
   static var migrator: DatabaseMigrator {
     var migrator = DatabaseMigrator()
@@ -89,6 +91,8 @@ enum ProfileIndexSchema {
     migrator.registerMigration(
       "v10_drop_cryptocompare_symbol", migrate: dropCryptoCompareSymbolColumn)
     migrator.registerMigration("v11_default_tax_owner", migrate: addDefaultTaxOwner)
+    migrator.registerMigration(
+      "v12_deletion_journal_mutation_token", migrate: addDeletionJournalMutationToken)
 
     return migrator
   }
