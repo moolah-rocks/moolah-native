@@ -23,10 +23,10 @@ struct TransactionDraftReverseSwitchTests {
     var draft = TransactionDraft(accountId: acctA, instrument: aud)
     draft.legDrafts = [
       TransactionDraft.LegDraft(
-        type: .trade, accountId: acctA, amountText: "-300",
+        legId: UUID(), type: .trade, accountId: acctA, amountText: "-300",
         categoryId: nil, categoryText: "", earmarkId: nil, instrument: aud),
       TransactionDraft.LegDraft(
-        type: .trade, accountId: acctA, amountText: "20",
+        legId: UUID(), type: .trade, accountId: acctA, amountText: "20",
         categoryId: nil, categoryText: "", earmarkId: nil, instrument: vgs),
     ]
     if withFee {
@@ -41,7 +41,9 @@ struct TransactionDraftReverseSwitchTests {
   @Test("Trade → Income: keep Received leg, retype, drop Paid + fees")
   func toIncome() {
     var draft = tradeDraft(withFee: true)
+    let receivedId = draft.legDrafts[1].legId
     draft.switchFromTrade(to: .income, accounts: accounts())
+    #expect(draft.legDrafts.first?.legId == receivedId)
     #expect(draft.legDrafts.count == 1)
     #expect(draft.legDrafts[0].type == .income)
     #expect(draft.legDrafts[0].amountText == "20")
@@ -52,7 +54,9 @@ struct TransactionDraftReverseSwitchTests {
   @Test("Trade → Expense: keep Paid leg, retype, drop Received + fees")
   func toExpense() {
     var draft = tradeDraft(withFee: true)
+    let paidId = draft.legDrafts[0].legId
     draft.switchFromTrade(to: .expense, accounts: accounts())
+    #expect(draft.legDrafts.first?.legId == paidId)
     #expect(draft.legDrafts.count == 1)
     #expect(draft.legDrafts[0].type == .expense)
     #expect(draft.legDrafts[0].amountText == "300")
@@ -62,7 +66,9 @@ struct TransactionDraftReverseSwitchTests {
   @Test("Trade → Transfer: keep Paid leg + add counterpart on a different account")
   func toTransfer() {
     var draft = tradeDraft(withFee: false)
+    let paidId = draft.legDrafts[0].legId
     draft.switchFromTrade(to: .transfer, accounts: accounts())
+    #expect(draft.legDrafts.first?.legId == paidId)
     #expect(draft.legDrafts.count == 2)
     #expect(draft.legDrafts.allSatisfy { $0.type == .transfer })
     let acctIds = Set(draft.legDrafts.compactMap(\.accountId))

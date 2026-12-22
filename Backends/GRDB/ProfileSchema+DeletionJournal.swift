@@ -2,25 +2,18 @@ import Foundation
 import GRDB
 
 extension ProfileSchema {
-  /// v18 — adds the local-only `deletion_journal` table (issue #1090). Each row
-  /// is a durable deletion intent for a synced record in this profile's data
-  /// zone: written inside the same transaction that deletes the local row,
-  /// replayed as a `.deleteRecord` on engine start, cleared on confirmation or
-  /// on re-create. Because it lives in GRDB (not the CKSyncEngine state blob) a
-  /// deletion survives engine-down timing and a sync-state reset, closing the
-  /// resurrection window where a pending delete held only in engine state is
-  /// lost.
+  /// v18 — the local `deletion_journal` table (issue #1090) holds two marker
+  /// classes. Replayable intents are recorded atomically with a local deletion
+  /// and cleared on confirmation or recreation. Local-only tombstones protect
+  /// against delayed saves after confirmation; retired leg IDs are retained for
+  /// the profile lifetime or until explicit local restoration. Bulk profile
+  /// teardown clears both classes.
   ///
-  /// `(zone_name, record_name)` is the primary key — 1:1 with a `CKRecord.ID`,
-  /// so re-deleting is idempotent. `STRICT` per
-  /// `guides/DATABASE_SCHEMA_GUIDE.md`; the statement is a string literal (no
-  /// interpolation) per `guides/DATABASE_CODE_GUIDE.md` §4.
-  ///
-  /// `WITHOUT ROWID`: a composite-TEXT-key table of short rows (no BLOB) whose
-  /// writes are PK-keyed (`clear` matches on the full PK) — the §3 decision
-  /// table marks this shape WITHOUT ROWID. The `queued_at` index serves the
-  /// start-time `allEntries` replay's `ORDER BY queued_at` so it neither scans
-  /// the table nor builds a temp B-tree.
+  /// The `(zone_name, record_name)` primary key makes repeated writes idempotent.
+  /// `STRICT` and `WITHOUT ROWID` suit the composite-TEXT key and short rows
+  /// (see `guides/DATABASE_SCHEMA_GUIDE.md`). Replay and suppression lookups
+  /// constrain the primary key's zone prefix; replay sorts only the matching
+  /// pending intents. The `queued_at` index supports chronological diagnostics.
   static func addDeletionJournal(_ database: Database) throws {
     try database.execute(
       sql: """
@@ -36,4 +29,15 @@ extension ProfileSchema {
             ON deletion_journal(queued_at);
         """)
   }
+
+  /// Legacy intents retain an empty token. Every subsequent journal write
+  /// assigns a fresh UUID, independent of the queued-at wall clock.
+  static func addDeletionJournalMutationToken(_ database: Database) throws {
+    try database.execute(
+      sql: """
+        ALTER TABLE deletion_journal
+        ADD COLUMN local_mutation_token TEXT NOT NULL DEFAULT ''
+        """)
+  }
+
 }

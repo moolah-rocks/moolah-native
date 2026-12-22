@@ -29,25 +29,115 @@ struct TransactionDraftLegIdTests {
     #expect(rebuilt.legs.map(\.id) == [leg.id])
   }
 
-  @Test("addLeg leaves the new draft's legId nil; saving allocates a fresh id")
-  func addLegAllocatesFreshIdAtSave() throws {
-    let leg = TransactionLeg(
-      accountId: UUID(),
-      instrument: Instrument.defaultTestInstrument,
-      quantity: Decimal(-10), type: .expense)
-    let txn = Transaction(date: Date(), payee: "Coffee", legs: [leg])
-    var draft = TransactionDraft(from: txn)
-    // `isCustom` is the precondition for `toTransaction(id:)` to accept
-    // a multi-leg non-transfer draft below; without it `isValid` would
-    // refuse the second leg and `toTransaction` would return nil.
-    draft.isCustom = true
-    draft.addLeg(defaultAccountId: leg.accountId, instrument: Instrument.defaultTestInstrument)
-    #expect(draft.legDrafts.last?.legId == nil)
+  @Test("A new blank draft keeps its leg identity across saves")
+  func blankDraftKeepsLegId() throws {
+    var draft = TransactionDraft(accountId: UUID(), instrument: .defaultTestInstrument)
+    let transactionId = UUID()
+    let first = try #require(draft.toTransaction(id: transactionId))
+    draft.setAmount("42")
+    let edited = try #require(draft.toTransaction(id: transactionId))
+    #expect(edited.legs.map(\.id) == first.legs.map(\.id))
+  }
 
-    let rebuilt = try #require(draft.toTransaction(id: txn.id))
-    #expect(rebuilt.legs.count == 2)
-    #expect(rebuilt.legs[0].id == leg.id)
-    #expect(rebuilt.legs[1].id != leg.id)
+  @Test("A blank earmark draft keeps its leg identity across saves")
+  func blankEarmarkDraftKeepsLegId() throws {
+    var draft = TransactionDraft(earmarkId: UUID(), instrument: .defaultTestInstrument)
+    let transactionId = UUID()
+    let first = try #require(draft.toTransaction(id: transactionId))
+    draft.setAmount("42")
+    let edited = try #require(draft.toTransaction(id: transactionId))
+    #expect(edited.legs.map(\.id) == first.legs.map(\.id))
+  }
+
+  @Test("Adding a custom leg assigns a fresh identity that survives edits")
+  func addLegAssignsStableId() throws {
+    let support = TransactionDraftTestSupport()
+    var draft = support.makeExpenseDraft()
+    draft.isCustom = true
+    draft.addLeg(defaultAccountId: support.accountA, instrument: support.instrument)
+    let transactionId = UUID()
+    let first = try #require(draft.toTransaction(id: transactionId))
+    #expect(Set(first.legs.map(\.id)).count == 2)
+    #expect(first.legs.last?.id == draft.legDrafts.last?.legId)
+
+    draft.legDrafts[1].amountText = "42"
+    let edited = try #require(draft.toTransaction(id: transactionId))
+    #expect(edited.legs.map(\.id) == first.legs.map(\.id))
+  }
+
+  @Test("Switching to Transfer keeps both leg identities across amount and date edits")
+  func transferKeepsLegIds() throws {
+    let support = TransactionDraftTestSupport()
+    let accounts = support.makeAccounts([
+      support.makeAccount(id: support.accountA),
+      support.makeAccount(id: support.accountB),
+    ])
+    let placeholder = Transaction.defaultExpense(
+      accountId: support.accountA, instrument: support.instrument)
+    var draft = TransactionDraft(from: placeholder)
+    draft.setType(.transfer, accounts: accounts)
+    let first = try #require(draft.toTransaction(id: placeholder.id))
+    #expect(first.legs.first?.id == placeholder.legs.first?.id)
+    #expect(Set(first.legs.map(\.id)).count == 2)
+
+    draft.setAmount("5000", accounts: accounts)
+    draft.date = Date(timeIntervalSince1970: 1_700_000_000)
+    let edited = try #require(draft.toTransaction(id: placeholder.id))
+    #expect(edited.legs.map(\.id) == first.legs.map(\.id))
+  }
+
+  @Test("Switching between simple types preserves the retained leg")
+  func simpleModeChangesKeepLegId() throws {
+    let support = TransactionDraftTestSupport()
+    let accounts = support.makeAccounts([
+      support.makeAccount(id: support.accountA),
+      support.makeAccount(id: support.accountB),
+    ])
+    let placeholder = Transaction.defaultExpense(
+      accountId: support.accountA, instrument: support.instrument)
+    let originalId = try #require(placeholder.legs.first?.id)
+    var draft = TransactionDraft(from: placeholder)
+
+    draft.setType(.income, accounts: accounts)
+    #expect(draft.relevantLeg.legId == originalId)
+    draft.setType(.transfer, accounts: accounts)
+    #expect(draft.relevantLeg.legId == originalId)
+    draft.setType(.expense, accounts: accounts)
+    #expect(draft.legDrafts.map(\.legId) == [originalId])
+  }
+
+  @Test("Re-adding a removed transfer counterpart creates a distinct leg")
+  func readdedCounterpartHasNewId() throws {
+    let support = TransactionDraftTestSupport()
+    let accounts = support.makeAccounts([
+      support.makeAccount(id: support.accountA),
+      support.makeAccount(id: support.accountB),
+    ])
+    let placeholder = Transaction.defaultExpense(
+      accountId: support.accountA, instrument: support.instrument)
+    var draft = TransactionDraft(from: placeholder)
+    draft.setType(.transfer, accounts: accounts)
+    let original = try #require(draft.toTransaction(id: placeholder.id))
+    draft.setType(.expense, accounts: accounts)
+    draft.setType(.transfer, accounts: accounts)
+    let restored = try #require(draft.toTransaction(id: placeholder.id))
+    #expect(restored.legs.last?.id != original.legs.last?.id)
+  }
+
+  @Test("A new trade fee keeps its identity across edits")
+  func feeKeepsLegId() throws {
+    let support = TransactionDraftTestSupport()
+    let accounts = support.makeAccounts([support.makeAccount(id: support.accountA)])
+    var draft = support.makeExpenseDraft()
+    draft.switchToTrade(accounts: accounts)
+    draft.appendFee(defaultInstrument: support.instrument)
+    let transactionId = UUID()
+    let first = try #require(draft.toTransaction(id: transactionId))
+    #expect(Set(first.legs.map(\.id)).count == 3)
+
+    draft.legDrafts[2].amountText = "5"
+    let edited = try #require(draft.toTransaction(id: transactionId))
+    #expect(edited.legs.map(\.id) == first.legs.map(\.id))
   }
 
   @Test("applyAutofill never carries the source's leg ids, so saving can't steal its rows")
@@ -62,12 +152,9 @@ struct TransactionDraftLegIdTests {
       payee: "Coffee",
       legs: [sourceLeg])
 
-    // A draft with no prior persistence has legId == nil, exercising the
-    // fresh-id fallback in autofill. In production a new transaction always
-    // opens from a persisted placeholder that already carries a non-nil
-    // legId (covered by `applyAutofillReusesOwnLegId`); this is the
-    // defensive case.
+    // A blank draft has its own identity even before persistence.
     var draft = TransactionDraft(accountId: nil, instrument: Instrument.defaultTestInstrument)
+    let originalIds = draft.legDrafts.map(\.legId)
 
     draft.applyAutofill(
       from: source, categories: Categories(from: []), accounts: Accounts(from: []))
@@ -75,7 +162,8 @@ struct TransactionDraftLegIdTests {
     // The carried leg's content matches `source` but it gets an id of its
     // own — never the source's — so the GRDB upsert can't collide with or
     // steal `source.legs[0]`.
-    let carriedIds = Set(draft.legDrafts.compactMap(\.legId))
+    let carriedIds = Set(draft.legDrafts.map(\.legId))
+    #expect(draft.legDrafts.map(\.legId) == originalIds)
     #expect(!carriedIds.contains(sourceLeg.id))
 
     let saved = try #require(draft.toTransaction(id: UUID()))
@@ -139,11 +227,11 @@ struct TransactionDraftLegIdTests {
     draft.applyAutofill(
       from: source, categories: Categories(from: []), accounts: Accounts(from: []))
 
-    // Every carried leg has a stable, non-nil id of its own …
-    #expect(draft.legDrafts.allSatisfy { $0.legId != nil })
-    // … the first reusing the placeholder's id, none reusing the source's.
+    // Each carried leg has its own id, with the first reusing the
+    // placeholder's id and none reusing the source's.
     #expect(draft.legDrafts.first?.legId == placeholderLeg.id)
-    let carriedIds = Set(draft.legDrafts.compactMap(\.legId))
+    let carriedIds = Set(draft.legDrafts.map(\.legId))
+    #expect(carriedIds.count == 2)
     #expect(carriedIds.isDisjoint(with: [legA.id, legB.id]))
 
     // Saving twice is idempotent — identical leg ids, no churn.

@@ -12,6 +12,50 @@ import Testing
 @Suite("TransactionLeg sync ingestion semantics")
 struct TransactionLegSyncSemanticTests {
 
+  @Test("A received leg deletion suppresses an out-of-order save of that leg")
+  func remoteLegDeletionSuppressesDelayedSave() async throws {
+    let database = try ProfileDatabase.openInMemory()
+    let legRepo = GRDBTransactionLegRepository(database: database)
+    let row = ProfileDataSyncHandlerTestSupport.transactionLegRow(
+      id: UUID(), transactionId: UUID(), accountId: nil, quantity: 100)
+
+    // The delete arrives before the corresponding older save.
+    try legRepo.applyRemoteChangesSync(saved: [], deleted: [row.id])
+    try legRepo.applyRemoteChangesSync(saved: [row], deleted: [])
+
+    let result = try await database.read { database in
+      try TransactionLegRow.fetchOne(database, key: row.id)
+    }
+    #expect(result == nil)
+    let entries = try await database.read { try DeletionJournal.allEntries(in: $0) }
+    #expect(entries.map(\.zoneName) == [DeletionJournal.profileDataLocalTombstoneZone])
+  }
+
+  @Test("A remote leg deletion rolls back if writing its tombstone fails")
+  func remoteLegDeletionRollsBackOnTombstoneFailure() async throws {
+    let database = try ProfileDatabase.openInMemory()
+    let repo = GRDBTransactionLegRepository(database: database)
+    let row = ProfileDataSyncHandlerTestSupport.transactionLegRow(
+      id: UUID(), transactionId: UUID(), accountId: nil, quantity: 100)
+    try repo.applyRemoteChangesSync(saved: [row], deleted: [])
+    try await database.write { database in
+      try database.execute(
+        sql: """
+          CREATE TRIGGER fail_leg_tombstone BEFORE INSERT ON deletion_journal
+          WHEN NEW.zone_name = '@profile-data-local-tombstone'
+          BEGIN SELECT RAISE(ABORT, 'forced tombstone failure'); END;
+          """)
+    }
+
+    #expect(throws: (any Error).self) {
+      try repo.applyRemoteChangesSync(saved: [], deleted: [row.id])
+    }
+    let restored = try await database.read { try TransactionLegRow.fetchOne($0, key: row.id) }
+    #expect(restored?.id == row.id)
+    let entries = try await database.read { try DeletionJournal.allEntries(in: $0) }
+    #expect(entries.isEmpty)
+  }
+
   @Test("applyRemoteChangesSync with same-id leg row is idempotent — no duplicate")
   func sameLegIdUpsertIsIdempotent() async throws {
     let database = try ProfileDatabase.openInMemory()

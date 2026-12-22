@@ -36,14 +36,12 @@ extension TransactionDraft {
     // save into *this* one. Each carried leg therefore takes a stable id of
     // this transaction's own — never the source's, which would PK-collide
     // with (and steal) the source's rows on the GRDB upsert. Ids come from
-    // this draft's existing legs, matched positionally: a new transaction
-    // always opens from a persisted placeholder that already owns one, so
-    // every debounced save upserts the same row rather than inserting a new
-    // one. Any extra leg a multi-leg source brings in gets a fresh id minted
-    // once here, so it too stays stable across saves (#872).
+    // this draft's existing legs, matched positionally. Any extra leg a
+    // multi-leg source brings in gets a fresh id here, so every debounced
+    // save upserts the same rows (#872).
     let ownLegIds = self.legDrafts.map(\.legId)
     newDraft.legDrafts = newDraft.legDrafts.enumerated().map { index, leg in
-      let stableId = (index < ownLegIds.count ? ownLegIds[index] : nil) ?? UUID()
+      let stableId = index < ownLegIds.count ? ownLegIds[index] : UUID()
       return leg.withLegId(stableId)
     }
 

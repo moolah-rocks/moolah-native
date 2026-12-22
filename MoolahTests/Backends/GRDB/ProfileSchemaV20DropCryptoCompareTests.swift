@@ -17,10 +17,10 @@ import Testing
 struct ProfileSchemaV20DropCryptoCompareTests {
   @Test("schema version reflects the latest migration")
   func versionIsLatest() {
-    // Bumped alongside `v30_transaction_import_origin_index` — see
+    // Bumped alongside `v31_deletion_journal_mutation_token` — see
     // `ProfileSchema.version`'s doc comment ("bumped each time a
     // migration is added").
-    #expect(ProfileSchema.version == 30)
+    #expect(ProfileSchema.version == 31)
   }
 
   @Test("v20 migration runs cleanly (per-profile instrument table was already dropped by v10)")

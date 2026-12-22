@@ -50,10 +50,9 @@ struct TransactionDraft: Sendable, Equatable {
 
   /// A draft for a single leg in a transaction.
   struct LegDraft: Sendable, Equatable {
-    /// Stable id of the leg this draft maps back to in
-    /// `transaction_leg.id`. `nil` for legs added during this draft
-    /// session — `toTransaction(id:)` allocates a fresh id at save time.
-    let legId: UUID?
+    /// Stable identity assigned when the leg enters the draft. Every save
+    /// uses the same id, including edits made before the first save completes.
+    let legId: UUID
     var type: TransactionType
     var accountId: UUID?
     /// The display value — negated for expense/transfer types.
@@ -77,7 +76,7 @@ struct TransactionDraft: Sendable, Equatable {
     let counterpartyAddress: String?
 
     init(
-      legId: UUID? = nil,
+      legId: UUID = UUID(),
       type: TransactionType,
       accountId: UUID?,
       amountText: String,
@@ -105,12 +104,7 @@ struct TransactionDraft: Sendable, Equatable {
       accountId == nil && earmarkId != nil
     }
 
-    /// Returns a copy of this leg draft carrying `legId` as its identity.
-    /// `legId` is `let`, so a new value must be returned. The id is required
-    /// (not optional) so a carried-in leg always saves into a concrete
-    /// `transaction_leg` row: autofill uses this to pin each leg to a stable
-    /// id, so repeated saves upsert the same row instead of churning a fresh
-    /// leg id each time.
+    /// Returns a copy for autofill with the destination draft's leg identity.
     ///
     /// `externalId` / `counterpartyAddress` are intentionally dropped: autofill
     /// creates a *new* transaction from a template, and on-chain identity must
@@ -235,7 +229,6 @@ extension TransactionDraft {
       isCustom: false,
       legDrafts: [
         LegDraft(
-          legId: nil,
           type: .income,
           accountId: nil,
           amountText: "0",
@@ -261,7 +254,6 @@ extension TransactionDraft {
       isCustom: false,
       legDrafts: [
         LegDraft(
-          legId: nil,
           type: .expense,
           accountId: accountId,
           amountText: "0",
@@ -349,7 +341,7 @@ extension TransactionDraft {
 
       legs.append(
         TransactionLeg(
-          id: legDraft.legId ?? UUID(),
+          id: legDraft.legId,
           accountId: legDraft.accountId,
           instrument: instrument,
           quantity: quantity,

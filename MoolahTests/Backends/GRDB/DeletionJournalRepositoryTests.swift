@@ -6,8 +6,8 @@ import Testing
 
 /// Integration tests for the per-profile data repositories' deletion-journal
 /// wiring (issue #1090, Option B sentinel zone): a hard delete records a
-/// durable intent in the same transaction, a (re-)create or peer save clears
-/// it (D1-b), and a server-originated apply-path delete never journals.
+/// durable intent in the same transaction and a local (re-)create clears it.
+/// Explicitly deleted leg IDs also retain local-only tombstones for delayed saves.
 @Suite("DeletionJournal — per-profile data repos")
 struct DeletionJournalRepositoryTests {
   private static let date = Date(timeIntervalSince1970: 1_700_000_000)
@@ -97,13 +97,22 @@ struct DeletionJournalRepositoryTests {
 
     try await repo.delete(id: txn.id)
     let recorded = try await entries(database)
-    #expect(recorded.count == 3)
-    #expect(recorded.allSatisfy { $0.zoneName == DeletionJournal.profileDataSentinelZone })
-    let names = Set(recorded.map(\.recordName))
+    let replayable = recorded.filter { $0.zoneName == DeletionJournal.profileDataSentinelZone }
+    #expect(replayable.count == 3)
+    let names = Set(replayable.map(\.recordName))
     #expect(names.contains(TransactionRow.recordName(for: txn.id)))
     for leg in txn.legs {
       #expect(names.contains(TransactionLegRow.recordName(for: leg.id)))
     }
+    let tombstones = recorded.filter {
+      $0.zoneName == DeletionJournal.profileDataLocalTombstoneZone
+    }
+    #expect(
+      Set(tombstones.map(\.recordName))
+        == Set(
+          txn.legs.map {
+            TransactionLegRow.recordName(for: $0.id)
+          }))
   }
 
   @Test("replace reusing the header + a leg journals ONLY the genuinely-removed leg")
@@ -123,8 +132,12 @@ struct DeletionJournalRepositoryTests {
 
     // Only legB is journaled; the reused header, reused legA, and new legC are
     // cleared by `performCreateMany` — no live-leg tombstone.
+    let recorded = try await entries(database)
+    #expect(Set(recorded.map(\.recordName)) == [TransactionLegRow.recordName(for: legB.id)])
     #expect(
-      try await entries(database).map(\.recordName) == [TransactionLegRow.recordName(for: legB.id)])
+      Set(recorded.map(\.zoneName)) == [
+        DeletionJournal.profileDataSentinelZone, DeletionJournal.profileDataLocalTombstoneZone,
+      ])
   }
 
   @Test("update (leg-diff / automation path) journals ONLY removed legs, not survivors")
@@ -146,8 +159,60 @@ struct DeletionJournalRepositoryTests {
 
     // Only legB (removed) is journaled; surviving legA, new legC, and the
     // header are cleared by `performUpdate` — no live-leg tombstone.
+    let recorded = try await entries(database)
+    #expect(Set(recorded.map(\.recordName)) == [TransactionLegRow.recordName(for: legB.id)])
     #expect(
-      try await entries(database).map(\.recordName) == [TransactionLegRow.recordName(for: legB.id)])
+      Set(recorded.map(\.zoneName)) == [
+        DeletionJournal.profileDataSentinelZone, DeletionJournal.profileDataLocalTombstoneZone,
+      ])
+  }
+
+  @Test("A restored leg survives confirmation of its earlier deletion")
+  func localLegRestorationClearsTombstone() async throws {
+    let database = try makeDatabase()
+    let repo = try makeTransactionRepo(database)
+    let accountId = UUID()
+    let legA = TransactionLeg(accountId: accountId, instrument: .AUD, quantity: -50, type: .expense)
+    let legB = TransactionLeg(accountId: accountId, instrument: .AUD, quantity: 50, type: .income)
+    let txn = Transaction(date: Self.date, legs: [legA, legB])
+    _ = try await repo.create(txn)
+    _ = try await repo.update(Transaction(id: txn.id, date: txn.date, legs: [legA]))
+    let replayed = try await entries(database).filter {
+      $0.zoneName == DeletionJournal.profileDataSentinelZone
+    }
+    _ = try await repo.update(txn)
+    #expect(try await entries(database).isEmpty)
+
+    try await database.write { database in
+      try DeletionJournal.confirm(replayed, in: database)
+    }
+    #expect(try await entries(database).isEmpty)
+  }
+
+  @Test("A local leg removal rolls back if writing its tombstone fails")
+  func localLegRemovalRollsBackOnTombstoneFailure() async throws {
+    let database = try makeDatabase()
+    let repo = try makeTransactionRepo(database)
+    let accountId = UUID()
+    let legA = TransactionLeg(accountId: accountId, instrument: .AUD, quantity: -50, type: .expense)
+    let legB = TransactionLeg(accountId: accountId, instrument: .AUD, quantity: 50, type: .income)
+    let txn = Transaction(date: Self.date, legs: [legA, legB])
+    _ = try await repo.create(txn)
+    try await database.write { database in
+      try database.execute(
+        sql: """
+          CREATE TRIGGER fail_leg_tombstone BEFORE INSERT ON deletion_journal
+          WHEN NEW.zone_name = '@profile-data-local-tombstone'
+          BEGIN SELECT RAISE(ABORT, 'forced tombstone failure'); END;
+          """)
+    }
+
+    await #expect(throws: (any Error).self) {
+      _ = try await repo.update(Transaction(id: txn.id, date: txn.date, legs: [legA]))
+    }
+    let reloaded = try await repo.fetchAll(filter: TransactionFilter())
+    #expect(reloaded.first?.legs == txn.legs)
+    #expect(try await entries(database).isEmpty)
   }
 
   // MARK: - Soft-delete lock

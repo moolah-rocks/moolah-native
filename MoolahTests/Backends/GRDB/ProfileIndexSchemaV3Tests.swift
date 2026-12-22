@@ -17,8 +17,8 @@ struct ProfileIndexSchemaV3Tests {
 
   @Test("schema version reflects the latest migration")
   func versionIsLatest() {
-    // Bumped to 10 by `v10_drop_cryptocompare_symbol`.
-    #expect(ProfileIndexSchema.version == 11)
+    // Bumped by `v12_deletion_journal_mutation_token`.
+    #expect(ProfileIndexSchema.version == 12)
   }
 
   @Test("v3 creates the instrument table plus all six rate-cache tables")

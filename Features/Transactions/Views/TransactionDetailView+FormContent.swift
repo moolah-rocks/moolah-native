@@ -52,8 +52,8 @@ extension TransactionDetailView {
   }
 
   /// Leg id → background-sync source for the transaction being edited, keyed
-  /// by the original `transaction_leg.id`. Manually-added legs (nil `legId`)
-  /// are absent. Derived from the domain transaction so it reflects the true
+  /// by the original `transaction_leg.id`. Manually-added legs are absent.
+  /// Derived from the domain transaction so it reflects the true
   /// origin regardless of in-progress edits.
   var syncedLegSources: [UUID: BackgroundSyncSource] {
     transaction.backgroundSyncedLegSources()
@@ -194,7 +194,7 @@ extension TransactionDetailView {
         earmarks: earmarks,
         categoryState: legCategoryStateBinding(for: index),
         focusedField: $focusedField,
-        syncSource: draft.legDrafts[index].legId.flatMap { syncedLegSources[$0] },
+        syncSource: syncedLegSources[draft.legDrafts[index].legId],
         onRequestDelete: { legPendingDeletion = index }
       )
     }
