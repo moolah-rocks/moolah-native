@@ -17,6 +17,7 @@ configs:
 settings:
   base:
     SWIFT_VERSION: "6.0"
+    MOOLAH_ISOLATED_PREFERENCES: "NO"
     ENABLE_TESTABILITY: YES
     SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
     GCC_TREAT_WARNINGS_AS_ERRORS: YES
@@ -126,6 +127,7 @@ targets:
           # runs `ENABLE_ENTITLEMENTS=1 just generate` to inject them into Debug.
           CODE_SIGN_ENTITLEMENTS: ""
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited)"
+          MOOLAH_ISOLATED_PREFERENCES: "YES"
           # Values are unused at runtime (test host has no iCloud entitlement
           # and uses in-memory stores) but must be defined so Info.plist
           # expansion yields literal strings rather than e.g.
@@ -189,6 +191,7 @@ targets:
         Debug-Tests:
           CODE_SIGN_ENTITLEMENTS: ""
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited)"
+          MOOLAH_ISOLATED_PREFERENCES: "YES"
           CLOUDKIT_ENVIRONMENT: Development
           CLOUDKIT_CONTAINER_ID: iCloud.rocks.moolah.app.test
         Release:

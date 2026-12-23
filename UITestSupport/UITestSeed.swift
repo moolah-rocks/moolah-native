@@ -16,7 +16,7 @@ private func uuidLiteral(_ string: String) -> UUID {
 /// raw value.
 ///
 /// Compiled into both the main app and `MoolahUITests_macOS` so:
-///   - tests select a seed symbolically via `MoolahApp.launch(seed: .tradeBaseline)`,
+///   - tests select a seed symbolically via `launch(seed: .tradeBaseline)`,
 ///   - the app reads `UI_TESTING_SEED` and hydrates from the matching case,
 ///   - drivers reference fixtures (e.g. `UITestFixtures.TradeBaseline.checkingAccountId`)
 ///     by the same UUID the app wrote.

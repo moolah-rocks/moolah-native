@@ -8,9 +8,8 @@ import Testing
 
 // MARK: - Helpers
 
-private func makeIsolatedDefaults(tag: String) throws -> UserDefaults {
-  let suiteName = "alias-cleanup-test-\(tag)-\(UUID().uuidString)"
-  return try #require(UserDefaults(suiteName: suiteName))
+private func makeIsolatedDefaults() throws -> UserDefaults {
+  try #require(TemporaryUserDefaults.make())
 }
 
 /// Seeds the shared registry with:
@@ -57,7 +56,7 @@ struct UnifiedIdentityAliasCleanupTests {
   @Test("deletes aliased rows and writes journal entries with correct fields")
   func deletesAliasedRowsAndWritesJournal() async throws {
     let queue = try ProfileIndexDatabase.openInMemory()
-    let defaults = try makeIsolatedDefaults(tag: "delete")
+    let defaults = try makeIsolatedDefaults()
     try await seedAliasedRegistry(queue: queue)
     UnifiedInstrumentIdentityMigration.markCompleteForTesting(in: defaults)
 
@@ -102,7 +101,7 @@ struct UnifiedIdentityAliasCleanupTests {
   @Test("leaves alias_of IS NULL rows untouched")
   func leavesCanonicalRowsIntact() async throws {
     let queue = try ProfileIndexDatabase.openInMemory()
-    let defaults = try makeIsolatedDefaults(tag: "canonical")
+    let defaults = try makeIsolatedDefaults()
     try await seedAliasedRegistry(queue: queue)
     UnifiedInstrumentIdentityMigration.markCompleteForTesting(in: defaults)
 
@@ -124,7 +123,7 @@ struct UnifiedIdentityAliasCleanupTests {
   @Test("second run is a no-op (flag already set, no error, rows still gone)")
   func idempotentRerun() async throws {
     let queue = try ProfileIndexDatabase.openInMemory()
-    let defaults = try makeIsolatedDefaults(tag: "idempotent")
+    let defaults = try makeIsolatedDefaults()
     try await seedAliasedRegistry(queue: queue)
     UnifiedInstrumentIdentityMigration.markCompleteForTesting(in: defaults)
 
@@ -149,7 +148,7 @@ struct UnifiedIdentityAliasCleanupTests {
   @Test("no-op when identity-migration flag is unset; own completion flag must NOT be set")
   func noOpWhenIdentityMigrationFlagUnset() async throws {
     let queue = try ProfileIndexDatabase.openInMemory()
-    let defaults = try makeIsolatedDefaults(tag: "pr5unset")
+    let defaults = try makeIsolatedDefaults()
     try await seedAliasedRegistry(queue: queue)
     // PR5 flag deliberately NOT set.
 
@@ -177,7 +176,7 @@ struct UnifiedIdentityAliasCleanupTests {
   @Test("immediate no-op when own completion flag is already set")
   func ownFlagShortCircuit() async throws {
     let queue = try ProfileIndexDatabase.openInMemory()
-    let defaults = try makeIsolatedDefaults(tag: "ownflag")
+    let defaults = try makeIsolatedDefaults()
     try await seedAliasedRegistry(queue: queue)
     UnifiedInstrumentIdentityMigration.markCompleteForTesting(in: defaults)
     // Pre-set own completion flag — simulate a prior completed run.
@@ -205,7 +204,7 @@ struct UnifiedIdentityAliasCleanupTests {
   @Test("flag is set even when no aliased rows exist (converged/no-crypto device)")
   func emptyAliasedCaseSetsFlag() async throws {
     let queue = try ProfileIndexDatabase.openInMemory()
-    let defaults = try makeIsolatedDefaults(tag: "empty")
+    let defaults = try makeIsolatedDefaults()
     // Only a canonical row — no alias_of rows.
     let registry = GRDBInstrumentRegistryRepository(database: queue)
     try await registry.registerCrypto(
@@ -229,7 +228,7 @@ struct UnifiedIdentityAliasCleanupTests {
 
   @Test("resetGateFlag clears a previously-set alias-cleanup completion flag")
   func resetGateFlagClearsFlag() throws {
-    let defaults = try makeIsolatedDefaults(tag: "reset")
+    let defaults = try makeIsolatedDefaults()
     defaults.set(true, forKey: UnifiedInstrumentIdentityAliasCleanup.gateKey)
     #expect(UnifiedInstrumentIdentityAliasCleanup.isComplete(in: defaults))
     UnifiedInstrumentIdentityAliasCleanup.resetGateFlag(in: defaults)

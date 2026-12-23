@@ -79,19 +79,15 @@ struct MCPServerControllerTests {
 
   private struct Fixture {
     let controller: MCPServerController
-    let defaults: UserDefaults
-    let suite: String
     let directory: URL
 
     func cleanUp() {
-      defaults.removePersistentDomain(forName: suite)
       try? FileManager.default.removeItem(at: directory)
     }
   }
 
   private func fixture() throws -> Fixture {
-    let suite = "mcp-controller-tests.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
+    let defaults = try #require(TemporaryUserDefaults.make())
     let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let containers = try ProfileContainerManager.forTesting()
     let sessions = SessionManager(
@@ -105,7 +101,7 @@ struct MCPServerControllerTests {
       persistence: MCPTestSecrets(),
       history: MCPAuditHistory(url: directory.appendingPathComponent("audit.json"))
     )
-    return Fixture(controller: controller, defaults: defaults, suite: suite, directory: directory)
+    return Fixture(controller: controller, directory: directory)
   }
 }
 
@@ -120,9 +116,7 @@ extension MCPServerControllerTests {
       containerManager: containers,
       profileIndexRepository: index
     )
-    let suite = "mcp-failure-test.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let defaults = try #require(TemporaryUserDefaults.make())
     let preferences = MCPServerPreferences(defaults: defaults)
     preferences.isEnabled = true
     let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)

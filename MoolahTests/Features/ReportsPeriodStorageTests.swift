@@ -10,6 +10,7 @@ import Testing
 // swiftlint:disable attributes
 
 @Suite("ReportsPeriodStorage")
+@MainActor
 struct ReportsPeriodStorageTests {
   // Fixed instant (~2026) so relative-range resolution is deterministic.
   private let referenceToday = Date(timeIntervalSinceReferenceDate: 800_000_000)
@@ -105,7 +106,7 @@ struct ReportsPeriodStorageTests {
 
   @Test func persistCustomRange_roundTripsThroughDefaults() throws {
     let defaults = try #require(
-      UserDefaults(suiteName: "reports-period-test-\(UUID().uuidString)"))
+      TemporaryUserDefaults.make())
     let from = Date(timeIntervalSinceReferenceDate: 123_456_789)
     let to = Date(timeIntervalSinceReferenceDate: 223_456_789)
 
@@ -123,8 +124,7 @@ struct ReportsPeriodStorageTests {
 
   @Test func persistRelativePreset_roundTripsAsPreset() throws {
     let defaults = try #require(
-      UserDefaults(suiteName: "reports-period-test-\(UUID().uuidString)"))
-
+      TemporaryUserDefaults.make())
     ReportsPeriodStorage.persist(range: .last3Months, in: defaults)
 
     #expect(

@@ -67,6 +67,7 @@ enum ReportsPeriodStorage {
 
   /// Reads the seed from a defaults store. Defaults to `.moolahShared`, the
   /// environment-scoped suite used for the app's other persisted preferences.
+  @MainActor
   static func seed(from defaults: UserDefaults = .moolahShared, today: Date = Date()) -> Seed {
     seed(
       storedRangeToken: defaults.string(forKey: rangeKey),
@@ -105,14 +106,17 @@ enum ReportsPeriodStorage {
 
   // MARK: - Write
 
+  @MainActor
   static func persist(range: DateRange, in defaults: UserDefaults = .moolahShared) {
     defaults.set(token(for: range), forKey: rangeKey)
   }
 
+  @MainActor
   static func persistCustomFrom(_ date: Date, in defaults: UserDefaults = .moolahShared) {
     defaults.set(date.timeIntervalSinceReferenceDate, forKey: customFromKey)
   }
 
+  @MainActor
   static func persistCustomTo(_ date: Date, in defaults: UserDefaults = .moolahShared) {
     defaults.set(date.timeIntervalSinceReferenceDate, forKey: customToKey)
   }

@@ -12,9 +12,8 @@ struct UnifiedIdentityMigrationGateTests {
 
   // MARK: - Helpers
 
-  private func makeIsolatedDefaults(tag: String) throws -> UserDefaults {
-    let suiteName = "gate-test-\(tag)-\(UUID().uuidString)"
-    return try #require(UserDefaults(suiteName: suiteName))
+  private func makeIsolatedDefaults() throws -> UserDefaults {
+    try #require(TemporaryUserDefaults.make())
   }
 
   // MARK: - Tests
@@ -32,7 +31,7 @@ struct UnifiedIdentityMigrationGateTests {
     let manager = try ProfileContainerManager.forTesting()
     let registry = GRDBInstrumentRegistryRepository(database: manager.profileIndexDatabase)
     let resolver = CanonicalInstrumentResolver()
-    let defaults = try makeIsolatedDefaults(tag: "run")
+    let defaults = try makeIsolatedDefaults()
     let coordinator = SyncCoordinator(
       containerManager: manager,
       userDefaults: defaults,
@@ -80,7 +79,7 @@ struct UnifiedIdentityMigrationGateTests {
     let manager = try ProfileContainerManager.forTesting()
     let registry = GRDBInstrumentRegistryRepository(database: manager.profileIndexDatabase)
     let resolver = CanonicalInstrumentResolver()
-    let defaults = try makeIsolatedDefaults(tag: "noop")
+    let defaults = try makeIsolatedDefaults()
     defaults.set(true, forKey: UnifiedInstrumentIdentityMigration.gateKey)
     let coordinator = SyncCoordinator(
       containerManager: manager,
@@ -102,7 +101,7 @@ struct UnifiedIdentityMigrationGateTests {
   @Test("coordinator skips migration when shared registry is absent")
   func coordinatorSkipsMigrationWithoutRegistry() async throws {
     let manager = try ProfileContainerManager.forTesting()
-    let defaults = try makeIsolatedDefaults(tag: "nodeps")
+    let defaults = try makeIsolatedDefaults()
     // Coordinator constructed without sharedInstrumentRegistry.
     let coordinator = SyncCoordinator(
       containerManager: manager,
@@ -120,7 +119,7 @@ struct UnifiedIdentityMigrationGateTests {
   /// short-circuiting the migration for fresh in-memory UI-test profiles.
   @Test("resetGateFlag clears a previously-set completion flag")
   func resetGateFlagClearsFlag() throws {
-    let defaults = try makeIsolatedDefaults(tag: "reset")
+    let defaults = try makeIsolatedDefaults()
     UnifiedInstrumentIdentityMigration.markCompleteForTesting(in: defaults)
     #expect(UnifiedInstrumentIdentityMigration.isComplete(in: defaults))
     UnifiedInstrumentIdentityMigration.resetGateFlag(in: defaults)

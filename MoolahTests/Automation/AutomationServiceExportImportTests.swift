@@ -25,7 +25,7 @@
         resources: .disconnected,
         containerManager: containerManager,
         profileIndexRepository: containerManager.profileIndexRepositoryForTesting)
-      let defaults = try #require(UserDefaults(suiteName: "test-\(UUID().uuidString)"))
+      let defaults = try #require(TemporaryUserDefaults.make())
       let profileStore = ProfileStore(
         defaults: defaults,
         containerManager: containerManager

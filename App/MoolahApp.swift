@@ -156,6 +156,7 @@ struct MoolahApp: App {
         // UI-testing mode pins the window to the seeded profile; the
         // per-window binding is used only in production launches.
         ProfileWindowView(profileID: uiTestingProfileId ?? profileID)
+          .defaultAppStorage(isUITesting ? .moolahShared : .standard)
           .environment(profileStore)
           .environment(sessionManager)
           .environment(containerManager)

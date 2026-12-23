@@ -27,9 +27,9 @@ final class MoolahApp {
   /// screen at the click.
   weak var testCase: MoolahUITestCase?
 
-  /// The standard launch entrypoint used by tests:
+  /// Prepares the app for the test case’s launch entrypoint:
   ///
-  ///   let app = MoolahApp.launch(seed: .tradeBaseline)
+  ///   let app = launch(seed: .tradeBaseline)
   ///
   /// Always pair with `MoolahApp` returned to a local — never store on the
   /// test class. The application is terminated automatically by
@@ -40,24 +40,16 @@ final class MoolahApp {
   /// `.pendingWebImportOneChaseInbox`) and the app's fallback inbox
   /// agree on the same on-disk path. Seeds that never read the inbox
   /// simply inherit an empty directory and ignore it.
-  static func launch(seed: UITestSeed) -> MoolahApp {
-    let runningProcessIDs = Set(
-      NSRunningApplication.runningApplications(withBundleIdentifier: "rocks.moolah.app")
-        .map(\.processIdentifier))
+  static func prepare(seed: UITestSeed, temporaryDirectory: URL) -> MoolahApp {
     let application = XCUIApplication()
     application.launchArguments = ["--ui-testing"]
-    // Use the shared `/private/tmp` rather than `FileManager.default
-    // .temporaryDirectory`, which resolves into the xctrunner's
-    // sandboxed Container path. The AUT (`rocks.moolah.app`,
-    // unsandboxed in Debug-Tests) cannot read from another app's
-    // container even without its own sandbox — TCC blocks access. A
-    // path under `/private/tmp` is world-accessible and both
-    // processes can read/write it.
-    let inboxDirectory = URL(fileURLWithPath: "/private/tmp")
-      .appendingPathComponent("moolah-ui-test-inbox-\(UUID().uuidString)")
+    let inboxDirectory = temporaryDirectory.appending(path: "inbox", directoryHint: .isDirectory)
+    let preferencesDirectory = temporaryDirectory.appending(
+      path: "preferences", directoryHint: .isDirectory)
     var launchEnv: [String: String] = [
       "UI_TESTING_SEED": seed.rawValue,
       UITestEnvironment.inboxDirectory: inboxDirectory.path,
+      UITestEnvironment.preferencesDirectory: preferencesDirectory.path,
     ]
     // Avoid writing to the system keychain in CI: seeds that need
     // `CryptoTokenStore.hasAlchemyApiKey == true` signal that via an env
@@ -74,14 +66,16 @@ final class MoolahApp {
       launchEnv[UITestEnvironment.rpcProbeStubbedReachable] = "1"
     }
     application.launchEnvironment = launchEnv
+    return MoolahApp(application: application, seed: seed, inboxDirectory: inboxDirectory)
+  }
+
+  func launch() {
+    let runningProcessIDs = Set(
+      NSRunningApplication.runningApplications(withBundleIdentifier: "rocks.moolah.app")
+        .map(\.processIdentifier))
     application.launch()
-    reopenRunningApplication(excluding: runningProcessIDs)
-    let app = MoolahApp(
-      application: application,
-      seed: seed,
-      inboxDirectory: inboxDirectory)
-    app.expectMainWindowVisible()
-    return app
+    Self.reopenRunningApplication(excluding: runningProcessIDs)
+    expectMainWindowVisible()
   }
 
   /// XCUITest occasionally starts the app process without delivering the

@@ -8,9 +8,7 @@ import Testing
 struct AnalysisStoreRateTickTests {
 
   private func makeDefaults() throws -> UserDefaults {
-    let name = "com.moolah.test.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: name))
-    defaults.removePersistentDomain(forName: name)
+    let defaults = try #require(TemporaryUserDefaults.make())
     return defaults
   }
 

@@ -43,12 +43,9 @@ struct MCPProfileLeaseExpiryTests {
 
   private struct Fixture {
     let controller: MCPServerController
-    let defaults: UserDefaults
-    let suite: String
     let directory: URL
 
     func cleanUp() {
-      defaults.removePersistentDomain(forName: suite)
       try? FileManager.default.removeItem(at: directory)
     }
   }
@@ -61,8 +58,7 @@ struct MCPProfileLeaseExpiryTests {
       containerManager: containers,
       profileIndexRepository: containers.profileIndexRepository
     )
-    let suite = "mcp-expiry-tests.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
+    let defaults = try #require(TemporaryUserDefaults.make())
     let preferences = MCPServerPreferences(defaults: defaults)
     preferences.isEnabled = true
     let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -73,7 +69,7 @@ struct MCPProfileLeaseExpiryTests {
       history: MCPAuditHistory(url: directory.appendingPathComponent("audit.json")),
       now: { clock.now }
     )
-    return Fixture(controller: controller, defaults: defaults, suite: suite, directory: directory)
+    return Fixture(controller: controller, directory: directory)
   }
 }
 

@@ -35,6 +35,13 @@ if [[ -n "$DYLIB" ]]; then
     cp "$DYLIB" "$TEST_BUNDLE/Contents/Frameworks/"
 fi
 
+preferences_dir="$(mktemp -d "${TMPDIR:-/tmp}/moolah-test-preferences.XXXXXX")"
+trap 'rm -rf -- "$preferences_dir"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+export MOOLAH_TEST_PREFERENCES_DIR="$preferences_dir"
+
 if [[ -n "$FILTER" ]]; then
     echo "==> Running benchmarks matching: $FILTER"
     xcrun xctest -XCTest "$FILTER" "$TEST_BUNDLE"

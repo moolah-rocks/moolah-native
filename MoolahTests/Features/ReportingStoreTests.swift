@@ -17,8 +17,7 @@ struct ReportingStoreTests {
   /// migration completion flag pre-set, so capital-gains tests that exercise
   /// the normal happy path are not gated by `isMigratingCrossChainIdentity`.
   private func makeDefaultsWithMigrationComplete() throws -> UserDefaults {
-    let suiteName = "reporting-store-test-\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    let defaults = try #require(TemporaryUserDefaults.make())
     UnifiedInstrumentIdentityMigration.markCompleteForTesting(in: defaults)
     return defaults
   }

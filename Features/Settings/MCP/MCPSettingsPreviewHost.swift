@@ -41,8 +41,9 @@ private struct MCPSettingsPreviewHost: View {
     guard controller == nil else { return }
     do {
       let containers = try ProfileContainerManager.forTesting()
-      let suite = "mcp-preview.\(UUID().uuidString)"
-      guard let defaults = UserDefaults(suiteName: suite) else { return }
+      let auditDirectory = URL.temporaryDirectory.appending(
+        path: "mcp-preview-\(UUID().uuidString)")
+      guard let defaults = TemporaryUserDefaults.make() else { return }
       let store = ProfileStore(defaults: defaults)
       store.profiles = [Profile(label: "Household and long-term investments — extended family")]
       let sessions = SessionManager(
@@ -58,7 +59,7 @@ private struct MCPSettingsPreviewHost: View {
         preferences: preferences,
         persistence: secrets,
         history: MCPAuditHistory(
-          url: URL.temporaryDirectory.appending(path: "mcp-preview-\(suite)/audit.json")
+          url: auditDirectory.appending(path: "audit.json")
         )
       )
       let grants = try await MCPGrantStore.open(

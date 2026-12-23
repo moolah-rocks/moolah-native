@@ -9,11 +9,9 @@ extension MoolahApp {
     let preferences: MCPServerPreferences
     if isolated {
       // Test-host launches must not read real enablement or start a listener.
-      let suite = "rocks.moolah.mcp-tests.\(UUID().uuidString)"
-      guard let defaults = UserDefaults(suiteName: suite) else {
+      guard let defaults = TemporaryUserDefaults.make() else {
         preconditionFailure("Unable to create isolated MCP defaults")
       }
-      defaults.removePersistentDomain(forName: suite)
       preferences = MCPServerPreferences(defaults: defaults)
     } else {
       preferences = MCPServerPreferences()

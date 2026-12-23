@@ -21,6 +21,7 @@ class MoolahUITestCase: XCTestCase {
   /// The most recently launched `MoolahApp`, captured by `launch(seed:)`
   /// so `tearDown` can collect artefacts and terminate the process.
   private(set) var lastApp: MoolahApp?
+  private var temporaryDirectories: [URL] = []
 
   override func setUp() async throws {
     try await super.setUp()
@@ -38,9 +39,19 @@ class MoolahUITestCase: XCTestCase {
   ///
   ///   let app = launch(seed: .tradeBaseline)
   func launch(seed: UITestSeed) -> MoolahApp {
-    let app = MoolahApp.launch(seed: seed)
+    // The test runner and app must share storage outside the runner's
+    // sandbox container. Register cleanup before any launch step can fail.
+    let runRoot =
+      ProcessInfo.processInfo.environment[UITestEnvironment.preferencesDirectory]
+      .map { URL(fileURLWithPath: $0, isDirectory: true) }
+      ?? URL(fileURLWithPath: "/private/tmp", isDirectory: true)
+    let directory = runRoot.appending(
+      path: "moolah-ui-test-\(UUID().uuidString)", directoryHint: .isDirectory)
+    temporaryDirectories.append(directory)
+    let app = MoolahApp.prepare(seed: seed, temporaryDirectory: directory)
     app.testCase = self
     lastApp = app
+    app.launch()
     return app
   }
 
@@ -48,13 +59,16 @@ class MoolahUITestCase: XCTestCase {
     if let app = lastApp {
       let succeeded = (testRun?.failureCount ?? 0) == 0
       collectFailureArtefacts(for: app, succeeded: succeeded)
-      app.application.terminate()
-      // Best-effort cleanup of the per-launch inbox directory. Use try?
-      // so a missing-or-already-removed directory doesn't mask a real
-      // test failure. The directory lives under `/private/tmp` so a
-      // miss here is a minor leak, not a correctness problem.
-      try? FileManager.default.removeItem(at: app.inboxDirectory)
+      if app.application.state != .notRunning {
+        app.application.terminate()
+      }
     }
+    // The app must be terminated before removing its on-disk preferences.
+    // Also remove directories from earlier launches within the same test.
+    for directory in temporaryDirectories {
+      try? FileManager.default.removeItem(at: directory)
+    }
+    temporaryDirectories.removeAll()
     lastApp = nil
     try await super.tearDown()
   }
@@ -72,7 +86,7 @@ class MoolahUITestCase: XCTestCase {
   @discardableResult
   func waitForIdentifier(_ identifier: String, timeout: TimeInterval = 10) -> Bool {
     guard let app = lastApp else {
-      XCTFail("waitForIdentifier called before MoolahApp.launch(seed:)")
+      XCTFail("waitForIdentifier called before MoolahUITestCase.launch(seed:)")
       return false
     }
     if app.waitForElement(identifier: identifier, timeout: timeout) { return true }
@@ -85,7 +99,7 @@ class MoolahUITestCase: XCTestCase {
   /// keyboard focus. Drivers use this to back `expectFocused()`.
   func assertFocused(_ identifier: String) {
     guard let app = lastApp else {
-      XCTFail("assertFocused called before MoolahApp.launch(seed:)")
+      XCTFail("assertFocused called before MoolahUITestCase.launch(seed:)")
       return
     }
     let element = app.element(for: identifier)
@@ -105,7 +119,7 @@ class MoolahUITestCase: XCTestCase {
   /// this with their own action method (e.g. `AutocompleteFieldDriver.type`).
   func typeInto(_ identifier: String, text: String) {
     guard let app = lastApp else {
-      XCTFail("typeInto called before MoolahApp.launch(seed:)")
+      XCTFail("typeInto called before MoolahUITestCase.launch(seed:)")
       return
     }
     let element = app.element(for: identifier)
@@ -123,7 +137,7 @@ class MoolahUITestCase: XCTestCase {
   /// etc.
   func pressKey(_ key: XCUIKeyboardKey, modifiers: XCUIElement.KeyModifierFlags = []) {
     guard let app = lastApp else {
-      XCTFail("pressKey called before MoolahApp.launch(seed:)")
+      XCTFail("pressKey called before MoolahUITestCase.launch(seed:)")
       return
     }
     app.application.typeKey(key, modifierFlags: modifiers)

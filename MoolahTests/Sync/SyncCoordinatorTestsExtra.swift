@@ -126,7 +126,7 @@ struct SyncCoordinatorTestsExtra {
   // MARK: - Startup Backfill of Unsynced Records
 
   private func makeDefaults() throws -> UserDefaults {
-    try #require(UserDefaults(suiteName: "sync-coordinator-test-\(UUID().uuidString)"))
+    try #require(TemporaryUserDefaults.make())
   }
 
   /// Registers a profile in the GRDB index and seeds its per-profile

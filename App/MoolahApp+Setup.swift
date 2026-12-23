@@ -26,7 +26,7 @@ extension MoolahApp {
     guard arguments.contains("--ui-testing") else { return nil }
     guard let raw = ProcessInfo.processInfo.environment["UI_TESTING_SEED"] else {
       fatalError(
-        "--ui-testing launched without UI_TESTING_SEED — set the env var via MoolahApp.launch(seed:)."
+        "--ui-testing launched without UI_TESTING_SEED — set the env var via MoolahUITestCase.launch(seed:)."
       )
     }
     guard let seed = UITestSeed(rawValue: raw) else {
@@ -180,11 +180,9 @@ extension MoolahApp {
   /// UI tests receive an isolated defaults domain rather than real persisted profiles.
   static func profileStoreDefaults(isUITesting: Bool) -> UserDefaults {
     if isUITesting {
-      let suiteName = "com.moolah.ui-testing.\(UUID().uuidString)"
-      guard let defaults = UserDefaults(suiteName: suiteName) else {
+      guard let defaults = TemporaryUserDefaults.make() else {
         preconditionFailure("Unable to create isolated UI test defaults")
       }
-      defaults.removePersistentDomain(forName: suiteName)
       return defaults
     }
     return .moolahShared
@@ -233,7 +231,7 @@ extension MoolahApp {
   ///
   /// Inbox resolution precedence:
   ///   1. `UITestEnvironment.inboxDirectory` env var — set by
-  ///      `MoolahApp.launch(seed:)` in UI tests; takes precedence so the
+  ///      `MoolahUITestCase.launch(seed:)` in UI tests; takes precedence so the
   ///      seed's pre-written fixtures and the banner's reads agree
   ///      regardless of whether the test host happens to resolve a
   ///      Group Container path.

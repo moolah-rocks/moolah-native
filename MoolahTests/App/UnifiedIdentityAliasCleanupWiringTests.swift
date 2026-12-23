@@ -11,9 +11,8 @@ import Testing
 @MainActor
 struct UnifiedIdentityAliasCleanupWiringTests {
 
-  private func makeIsolatedDefaults(tag: String) throws -> UserDefaults {
-    let suiteName = "alias-wiring-test-\(tag)-\(UUID().uuidString)"
-    return try #require(UserDefaults(suiteName: suiteName))
+  private func makeIsolatedDefaults() throws -> UserDefaults {
+    try #require(TemporaryUserDefaults.make())
   }
 
   /// Verifies that `runUnifiedIdentityAliasCleanupForTesting()` — which
@@ -29,7 +28,7 @@ struct UnifiedIdentityAliasCleanupWiringTests {
     let manager = try ProfileContainerManager.forTesting()
     let registry = GRDBInstrumentRegistryRepository(database: manager.profileIndexDatabase)
     let resolver = CanonicalInstrumentResolver()
-    let defaults = try makeIsolatedDefaults(tag: "run")
+    let defaults = try makeIsolatedDefaults()
     let coordinator = SyncCoordinator(
       containerManager: manager,
       userDefaults: defaults,
@@ -83,7 +82,7 @@ struct UnifiedIdentityAliasCleanupWiringTests {
   @Test("coordinator alias cleanup is a no-op when alias-cleanup completion flag is already set")
   func coordinatorSkipsCleanupWhenAlreadyComplete() async throws {
     let manager = try ProfileContainerManager.forTesting()
-    let defaults = try makeIsolatedDefaults(tag: "noop")
+    let defaults = try makeIsolatedDefaults()
     defaults.set(true, forKey: UnifiedInstrumentIdentityAliasCleanup.gateKey)
     let coordinator = SyncCoordinator(
       containerManager: manager,
@@ -112,7 +111,7 @@ struct UnifiedIdentityAliasCleanupWiringTests {
   func aliasCleanupTombstonesReplayedSameLaunch() async throws {
     let manager = try ProfileContainerManager.forTesting()
     let registry = GRDBInstrumentRegistryRepository(database: manager.profileIndexDatabase)
-    let defaults = try makeIsolatedDefaults(tag: "ordering")
+    let defaults = try makeIsolatedDefaults()
     let coordinator = SyncCoordinator(
       containerManager: manager,
       userDefaults: defaults,

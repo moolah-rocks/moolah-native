@@ -5,13 +5,22 @@ extension UserDefaults {
   /// Development build cannot read or write state owned by a Production
   /// build (and vice versa). Production code paths inject this in place
   /// of `.standard`. Tests continue to inject their own
-  /// `UserDefaults(suiteName:)` for isolation.
+  /// `TemporaryUserDefaults` for isolation.
   ///
-  /// `nonisolated(unsafe)` because `UserDefaults` itself is not declared
-  /// `Sendable` by Foundation but is documented as thread-safe. The
-  /// instance is initialised once at first access and never reassigned,
-  /// so concurrent access is sound.
-  nonisolated(unsafe) static let moolahShared: UserDefaults = makeSharedSuite(for: .resolved())
+  @MainActor static let moolahShared: UserDefaults = {
+    // The dedicated Debug-Tests host declares its storage mode in the
+    // bundle, so isolation is available even before XCTest injects its
+    // launch environment. UI-test launches also opt in explicitly.
+    if Bundle.main.object(forInfoDictionaryKey: "MoolahIsolatedPreferences") as? String == "YES"
+      || CommandLine.arguments.contains("--ui-testing")
+    {
+      guard let defaults = TemporaryUserDefaults.makeShared() else {
+        preconditionFailure("Unable to create isolated shared test defaults")
+      }
+      return defaults
+    }
+    return makeSharedSuite(for: .resolved())
+  }()
 
   // MARK: - Key constants
 
@@ -26,8 +35,12 @@ extension UserDefaults {
   /// suite-name format for both environments without process-level
   /// Info.plist swapping. Mirrors the `CloudKitEnvironment.resolve(from:)`
   /// pattern that `CloudKitEnvironmentTests` uses.
+  static func sharedSuiteName(for env: CloudKitEnvironment) -> String {
+    "rocks.moolah.app.\(env.storageSubdirectory.lowercased())"
+  }
+
   static func makeSharedSuite(for env: CloudKitEnvironment) -> UserDefaults {
-    let suiteName = "rocks.moolah.app.\(env.storageSubdirectory.lowercased())"
+    let suiteName = sharedSuiteName(for: env)
     // `UserDefaults(suiteName:)` returns `nil` only for reserved suite
     // names (e.g. literal `"Apple Global Domain"`). Neither of our
     // env-suffixed names is reserved, so the fallback is unreachable in
