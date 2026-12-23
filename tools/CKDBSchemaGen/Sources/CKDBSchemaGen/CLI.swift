@@ -18,7 +18,7 @@ enum CKDBSchemaGenCLI {
         exit(2)
       }
     } catch {
-      fputs("ckdb-schema-gen: \(error)\n", stderr)
+      writeError("ckdb-schema-gen: \(error)\n")
       exit(1)
     }
   }
@@ -28,7 +28,7 @@ enum CKDBSchemaGenCLI {
   private static func runGenerate(args: [String]) throws {
     let opts = parseOptions(args, allowed: ["--input", "--output"])
     guard let input = opts["--input"], let output = opts["--output"] else {
-      fputs("ckdb-schema-gen generate: --input <ckdb> --output <dir> required\n", stderr)
+      writeError("ckdb-schema-gen generate: --input <ckdb> --output <dir> required\n")
       exit(2)
     }
     let source = try String(contentsOfFile: input, encoding: .utf8)
@@ -76,8 +76,8 @@ enum CKDBSchemaGenCLI {
   private static func runCheckAdditive(args: [String]) throws {
     let opts = parseOptions(args, allowed: ["--proposed", "--baseline"])
     guard let proposed = opts["--proposed"], let baseline = opts["--baseline"] else {
-      fputs(
-        "ckdb-schema-gen check-additive: --proposed <ckdb> --baseline <ckdb> required\n", stderr)
+      writeError(
+        "ckdb-schema-gen check-additive: --proposed <ckdb> --baseline <ckdb> required\n")
       exit(2)
     }
     let proposedSource = try String(contentsOfFile: proposed, encoding: .utf8)
@@ -89,9 +89,9 @@ enum CKDBSchemaGenCLI {
       print("ckdb-schema-gen: \(proposed) is additive over \(baseline)")
       return
     }
-    fputs("ckdb-schema-gen: schema is not additive over baseline:\n", stderr)
+    writeError("ckdb-schema-gen: schema is not additive over baseline:\n")
     for violation in result.violations {
-      fputs("  - \(violation)\n", stderr)
+      writeError("  - \(violation)\n")
     }
     exit(1)
   }
@@ -101,8 +101,8 @@ enum CKDBSchemaGenCLI {
   private static func runCheckEqual(args: [String]) throws {
     let opts = parseOptions(args, allowed: ["--a", "--b"])
     guard let aPath = opts["--a"], let bPath = opts["--b"] else {
-      fputs(
-        "ckdb-schema-gen check-equal: --a <ckdb> --b <ckdb> required\n", stderr)
+      writeError(
+        "ckdb-schema-gen check-equal: --a <ckdb> --b <ckdb> required\n")
       exit(2)
     }
     let aSource = try String(contentsOfFile: aPath, encoding: .utf8)
@@ -114,9 +114,9 @@ enum CKDBSchemaGenCLI {
       print("ckdb-schema-gen: \(aPath) and \(bPath) are semantically equal")
       return
     }
-    fputs("ckdb-schema-gen: schemas differ semantically:\n", stderr)
+    writeError("ckdb-schema-gen: schemas differ semantically:\n")
     for difference in result.differences {
-      fputs("  - \(difference)\n", stderr)
+      writeError("  - \(difference)\n")
     }
     exit(1)
   }
@@ -138,15 +138,18 @@ enum CKDBSchemaGenCLI {
     return out
   }
 
+  private static func writeError(_ message: String) {
+    FileHandle.standardError.write(Data(message.utf8))
+  }
+
   private static func printUsage() {
-    fputs(
+    writeError(
       """
       Usage:
         ckdb-schema-gen generate --input <schema.ckdb> --output <dir>
         ckdb-schema-gen check-additive --proposed <schema.ckdb> --baseline <baseline.ckdb>
         ckdb-schema-gen check-equal --a <schema.ckdb> --b <schema.ckdb>
-      """,
-      stderr)
-    fputs("\n", stderr)
+      """)
+    writeError("\n")
   }
 }
