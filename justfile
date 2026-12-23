@@ -356,9 +356,7 @@ clean:
 #
 # Verify CloudKit/schema.ckdb is additive over the committed Production baseline.
 check-schema-additive:
-    swift run --package-path tools/CKDBSchemaGen ckdb-schema-gen check-additive \
-        --proposed CloudKit/schema.ckdb \
-        --baseline CloudKit/schema-prod-baseline.ckdb
+    bash scripts/check-schema-additive.sh
 
 # Sync code signing certificates (runs Match)
 certificates:

@@ -5,6 +5,10 @@
 # calls. Run by CI on every PR.
 set -euo pipefail
 
-swift run --package-path tools/CKDBSchemaGen ckdb-schema-gen check-additive \
+# Build the pure-text CLI, then invoke it directly on both platforms.
+# This avoids depending on SwiftPM's Linux exec handoff.
+swift build --package-path tools/CKDBSchemaGen --product ckdb-schema-gen
+binary_dir="$(swift build --package-path tools/CKDBSchemaGen --show-bin-path)"
+"$binary_dir/ckdb-schema-gen" check-additive \
     --proposed CloudKit/schema.ckdb \
     --baseline CloudKit/schema-prod-baseline.ckdb
