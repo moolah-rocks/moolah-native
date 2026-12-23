@@ -60,7 +60,7 @@ struct UnifiedIdentityAliasCleanupRollbackTests {
   func rollbackLeavesSharedDBUnchanged() async throws {
     let queue = try ProfileIndexDatabase.openInMemory()
     let defaults = try #require(
-      UserDefaults(suiteName: "alias-cleanup-rollback-\(UUID().uuidString)"))
+      TemporaryUserDefaults.make())
     let registry = GRDBInstrumentRegistryRepository(database: queue)
     try await registry.registerCrypto(
       CryptoRegistration.ethMainnet.instrument,

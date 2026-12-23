@@ -19,7 +19,7 @@ struct ReportingStoreTaxReportRegressionTests {
   }
 
   private func makeDefaultsWithMigrationComplete() throws -> UserDefaults {
-    let defaults = try #require(UserDefaults(suiteName: "reporting-tax-\(UUID().uuidString)"))
+    let defaults = try #require(TemporaryUserDefaults.make())
     UnifiedInstrumentIdentityMigration.markCompleteForTesting(in: defaults)
     return defaults
   }

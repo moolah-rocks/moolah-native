@@ -62,7 +62,15 @@ run_ios() {
         "$REPO_ROOT/.DerivedData-ios/Build/Products/Debug-Tests-iphonesimulator/Moolah.app/Moolah"
 }
 
-run_mac() {
+run_mac() (
+    # Keep app-hosted defaults in a directory owned by this run, including
+    # any suites whose objects live until the test process exits.
+    preferences_dir="$(mktemp -d "${TMPDIR:-/tmp}/moolah-test-preferences.XXXXXX")"
+    trap 'rm -rf -- "$preferences_dir"' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    export TEST_RUNNER_MOOLAH_TEST_PREFERENCES_DIR="$preferences_dir"
     echo "==> Testing macOS…"
     local filter_flags=()
     while IFS= read -r line; do
@@ -75,7 +83,7 @@ run_mac() {
         ${filter_flags[@]+"${filter_flags[@]}"}
     bash "$REPO_ROOT/scripts/assert-no-icloud-in-test-host.sh" \
         "$REPO_ROOT/.DerivedData-mac/Build/Products/Debug-Tests/Moolah.app/Contents/MacOS/Moolah"
-}
+)
 
 # ---------------------------------------------------------------------------
 # Run

@@ -33,9 +33,7 @@ struct LegacySwiftDataCleanupTests {
   /// Creates a fresh isolated `UserDefaults` suite so the cleanup flag
   /// doesn't bleed across tests or pollute the user's standard domain.
   private static func makeIsolatedDefaults() throws -> UserDefaults {
-    let suiteName = "test-\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suiteName))
-    defaults.removePersistentDomain(forName: suiteName)
+    let defaults = try #require(TemporaryUserDefaults.make())
     return defaults
   }
 

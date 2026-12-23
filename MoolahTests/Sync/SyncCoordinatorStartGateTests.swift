@@ -17,7 +17,7 @@ struct SyncCoordinatorStartGateTests {
   private func makeCoordinator() throws -> SyncCoordinator {
     let manager = try ProfileContainerManager.forTesting()
     let defaults = try #require(
-      UserDefaults(suiteName: "sync-start-gate-\(UUID().uuidString)"))
+      TemporaryUserDefaults.make())
     return SyncCoordinator(
       containerManager: manager,
       userDefaults: defaults,

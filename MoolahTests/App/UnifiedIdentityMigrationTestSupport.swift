@@ -38,9 +38,7 @@ struct MigrationTestHarness {
   static func make() throws -> MigrationTestHarness {
     let database = try ProfileIndexDatabase.openInMemory()
     let registry = GRDBInstrumentRegistryRepository(database: database)
-    let suiteName = "test-migration-\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suiteName))
-    defaults.removePersistentDomain(forName: suiteName)
+    let defaults = try #require(TemporaryUserDefaults.make())
     let cache = ProfileDatabaseCache()
     let recorder = RePushRecorder()
     let stubMigration = UnifiedInstrumentIdentityMigration(
@@ -93,9 +91,7 @@ func makeProfileRewriteHarness() throws -> (
   let cache = ProfileDatabaseCache()
   let indexDatabase = try ProfileIndexDatabase.openInMemory()
   let registry = GRDBInstrumentRegistryRepository(database: indexDatabase)
-  let suiteName = "test-profile-rewrite-\(UUID().uuidString)"
-  let defaults = try #require(UserDefaults(suiteName: suiteName))
-  defaults.removePersistentDomain(forName: suiteName)
+  let defaults = try #require(TemporaryUserDefaults.make())
   let recorder = RePushRecorder()
   let stubMigration = UnifiedInstrumentIdentityMigration(
     profileIndexDatabase: indexDatabase,

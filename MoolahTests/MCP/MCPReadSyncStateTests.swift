@@ -100,13 +100,10 @@ struct MCPReadSyncStateTests {
     let profile: Profile
     let index: MCPSyncTransitionIndex
     let controller: MCPServerController
-    let defaults: UserDefaults
-    let suite: String
     let directory: URL
 
     func cleanUp() {
       manager.removeSession(for: profile.id)
-      defaults.removePersistentDomain(forName: suite)
       try? FileManager.default.removeItem(at: directory)
     }
   }
@@ -117,8 +114,7 @@ struct MCPReadSyncStateTests {
     let base = containers.profileIndexRepositoryForTesting
     try await base.upsert(profile)
     let index = MCPSyncTransitionIndex(base: base)
-    let suite = "mcp-sync-tests.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
+    let defaults = try #require(TemporaryUserDefaults.make())
     let coordinator = SyncCoordinator(
       containerManager: containers, userDefaults: defaults, isCloudKitAvailable: true)
     let manager = SessionManager(
@@ -132,14 +128,12 @@ struct MCPReadSyncStateTests {
       history: MCPAuditHistory(url: directory.appendingPathComponent("audit.json")))
     return Fixture(
       manager: manager, coordinator: coordinator, profile: profile, index: index,
-      controller: controller, defaults: defaults, suite: suite, directory: directory)
+      controller: controller, directory: directory)
   }
 
   @Test
   func allProgressPhasesHaveExplicitWireStates() throws {
-    let suite = "mcp-sync-phases.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let defaults = try #require(TemporaryUserDefaults.make())
     let progress = SyncProgress(userDefaults: defaults)
     #expect(ReadSyncState(progress: progress) == .connecting)
     progress.didStart(iCloudAvailable: true)

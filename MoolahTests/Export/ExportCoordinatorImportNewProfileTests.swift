@@ -55,7 +55,7 @@ struct ExportCoordinatorImportNewProfileTests {
   }
 
   private func makeProfileStore(containerManager: ProfileContainerManager) throws -> ProfileStore {
-    let defaults = try #require(UserDefaults(suiteName: "test-\(UUID().uuidString)"))
+    let defaults = try #require(TemporaryUserDefaults.make())
     return ProfileStore(defaults: defaults, containerManager: containerManager)
   }
 

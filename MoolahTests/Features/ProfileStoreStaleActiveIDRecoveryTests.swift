@@ -19,9 +19,7 @@ import Testing
 @MainActor
 struct ProfileStoreStaleActiveIDRecoveryTests {
   private func makeDefaults(staleID: UUID? = nil) throws -> UserDefaults {
-    let suiteName = "com.moolah.test.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suiteName))
-    defaults.removePersistentDomain(forName: suiteName)
+    let defaults = try #require(TemporaryUserDefaults.make())
     if let staleID {
       defaults.set(staleID.uuidString, forKey: ProfileStore.activeProfileKey)
     }

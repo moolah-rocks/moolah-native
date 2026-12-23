@@ -13,7 +13,7 @@ import Testing
 @MainActor
 struct SyncCoordinatorBackfillFlagTests {
   private func makeDefaults() throws -> UserDefaults {
-    try #require(UserDefaults(suiteName: "sync-coordinator-test-\(UUID().uuidString)"))
+    try #require(TemporaryUserDefaults.make())
   }
 
   /// Registers a profile in the GRDB index and seeds one unsynced

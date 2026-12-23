@@ -16,9 +16,7 @@ struct MCPReadinessRecoveryTests {
       containerManager: containers,
       profileIndexRepository: index
     )
-    let suite = "mcp-recovery-tests.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let defaults = try #require(TemporaryUserDefaults.make())
     let preferences = MCPServerPreferences(defaults: defaults)
     preferences.isEnabled = true
     let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)

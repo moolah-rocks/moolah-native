@@ -41,7 +41,7 @@ struct AnalysisStoreProgressiveLoadTests {
   }
 
   private func makeStore(_ repository: ProgressiveAnalysisRepository) throws -> AnalysisStore {
-    let defaults = try #require(UserDefaults(suiteName: "com.moolah.test.\(UUID())"))
+    let defaults = try #require(TemporaryUserDefaults.make())
     return AnalysisStore(
       repository: repository, conversionService: FakeConversionService.passthrough,
       defaults: defaults)

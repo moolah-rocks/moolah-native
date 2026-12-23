@@ -2,7 +2,7 @@ import Foundation
 
 /// Environment-variable names the app and UI-test target both read.
 ///
-/// Compiled into both targets so the launch wiring (`MoolahApp.launch`)
+/// Compiled into both targets so the launch wiring (`MoolahUITestCase.launch(seed:)`)
 /// and the consumers (e.g. the fallback inbox in `MoolahApp+Setup`) cannot
 /// disagree on the key.
 ///
@@ -16,6 +16,10 @@ public enum UITestEnvironment {
   /// read this value, so the seed's writes and the banner's reads land
   /// on the same on-disk directory.
   public static let inboxDirectory = "MOOLAH_UI_TEST_INBOX_DIR"
+
+  /// A per-run temporary directory for isolated UserDefaults suites. The
+  /// test runner owns the directory and removes it after the app exits.
+  public static let preferencesDirectory = "MOOLAH_TEST_PREFERENCES_DIR"
 
   /// Set to `"1"` when the app under test should treat an Alchemy API key
   /// as present (`CryptoTokenStore.hasAlchemyApiKey == true`), without

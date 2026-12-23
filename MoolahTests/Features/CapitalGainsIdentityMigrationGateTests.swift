@@ -15,9 +15,8 @@ struct CapitalGainsIdentityMigrationGateTests {
 
   // MARK: - Helpers
 
-  private func makeIsolatedDefaults(tag: String) throws -> UserDefaults {
-    let suiteName = "cg-gate-test-\(tag)-\(UUID().uuidString)"
-    return try #require(UserDefaults(suiteName: suiteName))
+  private func makeIsolatedDefaults() throws -> UserDefaults {
+    try #require(TemporaryUserDefaults.make())
   }
 
   private func makeDate(year: Int, month: Int, day: Int) throws -> Date {
@@ -36,7 +35,7 @@ struct CapitalGainsIdentityMigrationGateTests {
   /// (even with an empty transaction set — the summary is set to all-zeros).
   @Test("capital gains are gated while migration incomplete")
   func capitalGainsGatedWhileMigrating() async throws {
-    let defaults = try makeIsolatedDefaults(tag: "migrating")
+    let defaults = try makeIsolatedDefaults()
     // Flag NOT set → migration in flight.
     let (backend, _) = try TestBackend.create()
     let service = FakeConversionService.fixedRates([:])

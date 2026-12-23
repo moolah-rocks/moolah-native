@@ -13,7 +13,7 @@ enum BloatRecoveryTestSupport {
   static let threshold = SyncCoordinator.bloatRecoveryByteThreshold
 
   static func makeDefaults() throws -> UserDefaults {
-    try #require(UserDefaults(suiteName: "bloat-recovery-test-\(UUID().uuidString)"))
+    try #require(TemporaryUserDefaults.make())
   }
 
   static func makeCoordinator(

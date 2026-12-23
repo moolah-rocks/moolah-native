@@ -4,52 +4,28 @@ import Testing
 @testable import Moolah
 
 @Suite("UserDefaults+MoolahShared")
+@MainActor
 struct UserDefaultsMoolahSharedTests {
-  @Test("makeSharedSuite(for: .development) is not UserDefaults.standard")
-  func testMakeSharedSuiteDevelopmentIsNotStandard() {
-    #expect(UserDefaults.makeSharedSuite(for: .development) !== UserDefaults.standard)
+  @Test
+  func developmentUsesDottedLowercaseEnvironmentSuffix() {
+    #expect(UserDefaults.sharedSuiteName(for: .development) == "rocks.moolah.app.development")
   }
 
-  @Test("makeSharedSuite(for: .development) uses dotted lowercase env suffix")
-  func testMakeSharedSuiteDevelopmentSuiteName() {
-    let suite = UserDefaults.makeSharedSuite(for: .development)
+  @Test
+  func productionUsesDottedLowercaseEnvironmentSuffix() {
+    #expect(UserDefaults.sharedSuiteName(for: .production) == "rocks.moolah.app.production")
+  }
+
+  @Test
+  func testHostUsesTemporarySharedDefaults() throws {
+    try #require(
+      Bundle.main.object(forInfoDictionaryKey: "MoolahIsolatedPreferences") as? String == "YES")
+    let defaults = UserDefaults.moolahShared
     let key = "moolah.test.\(UUID().uuidString)"
-    defer { suite.removeObject(forKey: key) }
-    suite.set("dev", forKey: key)
-    let mirror = UserDefaults(suiteName: "rocks.moolah.app.development")
-    #expect(mirror?.string(forKey: key) == "dev")
-  }
-
-  @Test("makeSharedSuite(for: .production) is not UserDefaults.standard")
-  func testMakeSharedSuiteProductionIsNotStandard() {
-    #expect(UserDefaults.makeSharedSuite(for: .production) !== UserDefaults.standard)
-  }
-
-  @Test("makeSharedSuite(for: .production) uses dotted lowercase env suffix")
-  func testMakeSharedSuiteProductionSuiteName() {
-    let suite = UserDefaults.makeSharedSuite(for: .production)
-    let key = "moolah.test.\(UUID().uuidString)"
-    defer { suite.removeObject(forKey: key) }
-    suite.set("prod", forKey: key)
-    let mirror = UserDefaults(suiteName: "rocks.moolah.app.production")
-    #expect(mirror?.string(forKey: key) == "prod")
-  }
-
-  @Test("dev and prod suites are isolated from each other")
-  func testDevAndProdAreIsolated() {
-    let dev = UserDefaults.makeSharedSuite(for: .development)
-    let prod = UserDefaults.makeSharedSuite(for: .production)
-    let key = "moolah.test.\(UUID().uuidString)"
-    defer {
-      dev.removeObject(forKey: key)
-      prod.removeObject(forKey: key)
-    }
-    dev.set("dev-value", forKey: key)
-    #expect(prod.string(forKey: key) == nil)
-  }
-
-  @Test("moolahShared resolves to a suite, never .standard")
-  func testMoolahSharedIsNotStandard() {
-    #expect(UserDefaults.moolahShared !== UserDefaults.standard)
+    defer { defaults.removeObject(forKey: key) }
+    defaults.set("test", forKey: key)
+    #expect(defaults.synchronize())
+    let suite = TemporaryUserDefaults.sharedSuiteURL.path
+    #expect(defaults.persistentDomain(forName: suite)?[key] as? String == "test")
   }
 }

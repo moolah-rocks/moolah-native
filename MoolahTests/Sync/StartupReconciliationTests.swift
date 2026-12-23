@@ -98,7 +98,7 @@ struct StartupReconciliationTests {
   private func makeCoordinator() throws -> (SyncCoordinator, ProfileContainerManager) {
     let manager = try ProfileContainerManager.forTesting()
     let defaults = try #require(
-      UserDefaults(suiteName: "reconcile-test-\(UUID().uuidString)"))
+      TemporaryUserDefaults.make())
     let coordinator = SyncCoordinator(containerManager: manager, userDefaults: defaults)
     return (coordinator, manager)
   }

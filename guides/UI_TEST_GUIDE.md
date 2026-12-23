@@ -39,7 +39,7 @@ A second motivation: tests should be readable by people who do not know XCTest. 
 ```swift
 // GOOD
 func testArrowDownEnterSelectsPayeeSuggestion() {
-    let app = MoolahApp.launch(seed: .tradeBaseline)
+    let app = launch(seed: .tradeBaseline)
     app.sidebar.switchToAccount(.checking)
     app.transactionList.openTransaction(.coffeeShop)
 
@@ -215,7 +215,7 @@ enum UITestSeed: String {
 - **Document fixtures inline.** Each seed includes a comment listing entity IDs, names, amounts, and dates. The `seed.txt` failure artefact is generated from this metadata.
 - **No seeds without tests.** The reviewer agent flags seeds that are not referenced by any test.
 
-The seed is selected via the `UI_TESTING_SEED` env var, set by `MoolahApp.launch(seed:)`. The app reads it once during startup when `--ui-testing` is present and hydrates `TestBackend` from the matching `UITestSeed`.
+The seed is selected via the `UI_TESTING_SEED` env var, set by `MoolahUITestCase.launch(seed:)`. The app reads it once during startup when `--ui-testing` is present and hydrates `TestBackend` from the matching `UITestSeed`.
 
 ---
 

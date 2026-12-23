@@ -291,9 +291,7 @@ struct SyncProgressTests {
   // MARK: - Helpers
 
   private func makeDefaults() throws -> UserDefaults {
-    let suite = "test.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defaults.removePersistentDomain(forName: suite)
+    let defaults = try #require(TemporaryUserDefaults.make())
     return defaults
   }
 }
