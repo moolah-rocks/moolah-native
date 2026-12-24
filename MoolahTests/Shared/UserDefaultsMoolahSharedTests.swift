@@ -19,7 +19,7 @@ struct UserDefaultsMoolahSharedTests {
   @Test
   func testHostUsesTemporarySharedDefaults() throws {
     try #require(
-      Bundle.main.object(forInfoDictionaryKey: "MoolahIsolatedPreferences") as? String == "YES")
+      Bundle.main.object(forInfoDictionaryKey: "MoolahIsolatedTestStorage") as? String == "YES")
     let defaults = UserDefaults.moolahShared
     let key = "moolah.test.\(UUID().uuidString)"
     defer { defaults.removeObject(forKey: key) }

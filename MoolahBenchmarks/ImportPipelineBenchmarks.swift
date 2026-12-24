@@ -209,7 +209,7 @@ final class ImportPipelineBenchmarks: XCTestCase {
             accountId: accountId,
             parserIdentifier: "generic-bank",
             headerSignature: ["date", "description", "debit", "credit", "balance"]))
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TemporaryTestStorage.directory
           .appendingPathComponent("bench-\(UUID().uuidString)")
         let staging = try ImportStagingStore(directory: dir)
         let importStore = ImportStore(

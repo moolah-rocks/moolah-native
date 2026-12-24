@@ -180,4 +180,7 @@ private actor MCPSyncTransitionIndex: ProfileIndexRepository {
 
   func fetchAll() async throws -> [Profile] { try await base.fetchAll() }
   func upsert(_ profile: Profile) async throws { try await base.upsert(profile) }
+  func updateExisting(_ profile: Profile) async throws -> Bool {
+    try await base.updateExisting(profile)
+  }
 }

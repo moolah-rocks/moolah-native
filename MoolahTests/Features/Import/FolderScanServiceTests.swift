@@ -17,7 +17,7 @@ struct FolderScanServiceTests {
   }
 
   private func tempDirectory() -> URL {
-    FileManager.default.temporaryDirectory
+    TemporaryTestStorage.directory
       .appendingPathComponent("scan-\(UUID().uuidString)", isDirectory: true)
   }
 

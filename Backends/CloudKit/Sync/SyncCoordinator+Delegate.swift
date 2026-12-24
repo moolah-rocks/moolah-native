@@ -13,15 +13,18 @@ extension SyncCoordinator {
   // MARK: - Inbound Events
 
   nonisolated func handleEvent(_ event: CKSyncEngine.Event, syncEngine: CKSyncEngine) async {
+    if case .accountChange(let accountChange) = event {
+      await handleAccountChangeOnMain(accountChange)
+      return
+    }
+    guard await MainActor.run(body: { !userDefaults.bool(forKey: Self.pendingProfileResetKey) })
+    else { return }
     if case .fetchedRecordZoneChanges(let changes) = event {
       await handleFetchedRecordZoneChangesAsync(changes)
     } else if case .sentRecordZoneChanges(let sentChanges) = event {
       await handleSentRecordZoneChangesAsync(sentChanges)
-    } else if case .accountChange(let accountChange) = event {
-      // Account-change handling now performs an `await` (GRDB read of
-      // every profile id) so it can't be hosted inside a synchronous
-      // `MainActor.run`. Hop directly to the main actor's async path.
-      await handleAccountChangeOnMain(accountChange)
+    } else if case .fetchedDatabaseChanges(let changes) = event {
+      await handleFetchedDatabaseChanges(changes)
     } else {
       await MainActor.run {
         handleEventOnMain(event)
@@ -47,8 +50,9 @@ extension SyncCoordinator {
       // because the sign-out path performs an async GRDB read.
       break
 
-    case .fetchedDatabaseChanges(let changes):
-      handleFetchedDatabaseChanges(changes)
+    case .fetchedDatabaseChanges:
+      // Routed through the async database-deletion handler above.
+      break
 
     case .fetchedRecordZoneChanges:
       // Handled by handleFetchedRecordZoneChangesAsync

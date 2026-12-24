@@ -32,9 +32,21 @@ extension GRDBProfileIndexRepository {
   /// upsert share one transaction (issue #1081 — no echo race).
   func applyRemoteChangesSync(
     saved rows: [ProfileRow], deleted ids: [UUID], in database: Database
-  ) throws {
-    for row in rows { try row.upsert(database) }
-    for id in ids { _ = try ProfileRow.deleteOne(database, id: id) }
+  ) throws -> [ProfileRow] {
+    var applied: [ProfileRow] = []
+    for row in rows {
+      guard try !isLocallyDeletedProfile(id: row.id, in: database) else { continue }
+      try row.upsert(database)
+      try DeletionJournal.clear(
+        zoneName: DeletionJournal.profileIndexZoneName, recordName: row.recordName, in: database)
+      try clearProfileCleanup(id: row.id, in: database)
+      applied.append(row)
+    }
+    for id in ids {
+      _ = try ProfileRow.deleteOne(database, id: id)
+      try recordProfileCleanup(id: id, in: database)
+    }
+    return applied
   }
 
   /// In-transaction system-fields-only write (change tag), for dirty

@@ -8,6 +8,7 @@ extension ProfileSession {
   /// re-running anything.
   ///
   func setUp() async throws {
+    guard !isClosed else { throw CancellationError() }
     if let existing = setUpTask {
       return try await existing.value
     }

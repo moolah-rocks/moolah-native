@@ -93,6 +93,17 @@ extension SyncCoordinator {
   // InstrumentRecord remote-change fan-out via
   // `SyncCoordinator.makeInstrumentRemoteChangeFanOut`.
 
+  func wireProfileRemovalHooks() {
+    containerManager.prepareSyncProfileRemoval = { [weak self] id in
+      guard let self else { return }
+      await self.drainProfileDataApplies(for: id)
+      self.evictCachedState(for: id)
+    }
+    containerManager.didRemoveProfile = { [weak self] id in
+      self?.purgePendingChanges(forProfileZone: id)
+    }
+  }
+
   /// Drops the cached handler and GRDB repository bundle for a profile
   /// being removed locally. The coordinator's caches retain
   /// `DatabaseQueue` references which `ProfileContainerManager.deleteStore`
@@ -117,7 +128,7 @@ extension SyncCoordinator {
   /// forever: their local rows are gone, so every batch build misses them
   /// (`built=0`) and the dead head re-selects each cycle, starving uploads.
   ///
-  /// **Call ONLY from the genuine-deletion path** (`onProfileRemoved`), never
+  /// **Call ONLY from the confirmed profile storage removal hook**, never
   /// from the data-format-incompatibility gate (`SessionManager`), where the
   /// profile still exists locally and on the server — dropping its pending
   /// edits there would lose unsynced user data. That gate uses

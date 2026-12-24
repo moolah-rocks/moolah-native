@@ -102,6 +102,7 @@ extension SyncCoordinator {
     saved: [CKRecord],
     deleted: [(CKRecord.ID, String)]
   ) async {
+    guard await beginIndexApply() else { return }
     let deletedIDs = deleted.map(\.0)
     // Recovery tombstone shield (issue #1090 / #12) — suppress a re-delivered
     // deleted ProfileRecord so the token-less refetch can't resurrect an
@@ -121,6 +122,9 @@ extension SyncCoordinator {
     switch indexResult {
     case .profileIndexSuccess(_, let appliedProfileRows):
       await MainActor.run {
+        for row in appliedProfileRows {
+          containerManager.cancelCloudKitZoneDeletion(for: row.id)
+        }
         updateCachedDefaultTaxOwnerIds(from: appliedProfileRows)
         // Successful apply proves local writes are working — reset the re-fetch
         // attempt counter so a future transient failure gets a full retry budget.
@@ -131,6 +135,8 @@ extension SyncCoordinator {
           notifyIndexObservers()
         }
       }
+      await containerManager.replayLocalProfileCleanup()
+      await containerManager.replayCloudKitZoneDeletions()
     case .success:
       assertionFailure("Profile-index apply should return profileIndexSuccess")
     case .saveFailed(let errorDescription):
@@ -138,6 +144,29 @@ extension SyncCoordinator {
         "Profile index save failed, scheduling re-fetch: \(errorDescription, privacy: .public)")
       await scheduleRefetch()
     }
+    await endIndexApply()
+  }
+
+  @MainActor
+  private func beginIndexApply() -> Bool {
+    guard !containerManager.isResettingAccount else { return false }
+    inFlightIndexApplies += 1
+    return true
+  }
+
+  @MainActor
+  private func endIndexApply() {
+    inFlightIndexApplies -= 1
+    guard inFlightIndexApplies == 0 else { return }
+    let waiters = indexApplyDrainWaiters
+    indexApplyDrainWaiters.removeAll()
+    for waiter in waiters { waiter.resume() }
+  }
+
+  @MainActor
+  func drainIndexAppliesForAccountReset() async {
+    guard inFlightIndexApplies > 0 else { return }
+    await withCheckedContinuation { indexApplyDrainWaiters.append($0) }
   }
 
   @MainActor
@@ -174,7 +203,10 @@ extension SyncCoordinator {
     let handler: ProfileDataSyncHandler? =
       await MainActor.run {
         do {
-          return try handlerForProfileZone(profileId: profileId, zoneID: zoneID)
+          try containerManager.requireAvailableProfile(profileId)
+          let handler = try handlerForProfileZone(profileId: profileId, zoneID: zoneID)
+          profileDataApplyCounts[profileId, default: 0] += 1
+          return handler
         } catch {
           logger.error("Failed to get handler for profile \(profileId): \(error, privacy: .public)")
           return nil
@@ -238,6 +270,24 @@ extension SyncCoordinator {
       )
       await scheduleRefetch()
     }
+    await finishProfileDataApply(for: profileId)
+  }
+
+  @MainActor
+  private func finishProfileDataApply(for id: UUID) {
+    let remaining = profileDataApplyCounts[id, default: 1] - 1
+    if remaining > 0 {
+      profileDataApplyCounts[id] = remaining
+    } else {
+      profileDataApplyCounts.removeValue(forKey: id)
+      for waiter in profileDataApplyDrainWaiters.removeValue(forKey: id) ?? [] { waiter.resume() }
+    }
+  }
+
+  @MainActor
+  func drainProfileDataApplies(for id: UUID) async {
+    guard profileDataApplyCounts[id, default: 0] > 0 else { return }
+    await withCheckedContinuation { profileDataApplyDrainWaiters[id, default: []].append($0) }
   }
 
   /// Routes batch totals into `progress`. Internal so unit tests can drive

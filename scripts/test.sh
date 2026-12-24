@@ -63,14 +63,14 @@ run_ios() {
 }
 
 run_mac() (
-    # Keep app-hosted defaults in a directory owned by this run, including
-    # any suites whose objects live until the test process exits.
-    preferences_dir="$(mktemp -d "${TMPDIR:-/tmp}/moolah-test-preferences.XXXXXX")"
-    trap 'rm -rf -- "$preferences_dir"' EXIT
+    # Keep app-hosted preferences and staging files in a directory owned
+    # by this run, including objects that live until the test process exits.
+    test_storage_dir="$(mktemp -d "${TMPDIR:-/tmp}/moolah-test-storage.XXXXXX")"
+    trap 'rm -rf -- "$test_storage_dir"' EXIT
     trap 'exit 129' HUP
     trap 'exit 130' INT
     trap 'exit 143' TERM
-    export TEST_RUNNER_MOOLAH_TEST_PREFERENCES_DIR="$preferences_dir"
+    export TEST_RUNNER_MOOLAH_TEST_STORAGE_DIR="$test_storage_dir"
     echo "==> Testing macOS…"
     local filter_flags=()
     while IFS= read -r line; do

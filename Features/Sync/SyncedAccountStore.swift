@@ -274,15 +274,17 @@ final class SyncedAccountStore {
   /// create-account form, and any in-flight background price-warm task.
   /// Safe to call when no task is running. Exposed for
   /// `ProfileSession.cleanupSync` so no task outlives a profile teardown.
-  func cancelTimer() {
-    timerTask?.cancel()
+  @discardableResult
+  func cancelTimer() -> [Task<Void, Never>] {
+    let pending =
+      [timerTask, sceneActiveSyncTask, priceWarmingTask].compactMap { $0 }
+      + Array(initialSyncTasks.values)
+    for task in pending { task.cancel() }
     timerTask = nil
-    sceneActiveSyncTask?.cancel()
     sceneActiveSyncTask = nil
-    for task in initialSyncTasks.values { task.cancel() }
     initialSyncTasks.removeAll()
-    priceWarmingTask?.cancel()
     priceWarmingTask = nil
+    return pending
   }
 
   // MARK: - Internal mutators

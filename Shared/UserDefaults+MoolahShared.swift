@@ -8,12 +8,7 @@ extension UserDefaults {
   /// `TemporaryUserDefaults` for isolation.
   ///
   @MainActor static let moolahShared: UserDefaults = {
-    // The dedicated Debug-Tests host declares its storage mode in the
-    // bundle, so isolation is available even before XCTest injects its
-    // launch environment. UI-test launches also opt in explicitly.
-    if Bundle.main.object(forInfoDictionaryKey: "MoolahIsolatedPreferences") as? String == "YES"
-      || CommandLine.arguments.contains("--ui-testing")
-    {
+    if TemporaryTestStorage.isIsolatedLaunch {
       guard let defaults = TemporaryUserDefaults.makeShared() else {
         preconditionFailure("Unable to create isolated shared test defaults")
       }

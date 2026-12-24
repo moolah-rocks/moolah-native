@@ -25,23 +25,6 @@ enum TemporaryUserDefaults {
     return UserDefaults(suiteName: suiteURL.path)
   }
 
-  /// CLI runners own a per-run directory they remove after the test process
-  /// exits. Xcode and previews can use a process-specific temporary directory.
-  static let testDirectory: URL = {
-    if let path = ProcessInfo.processInfo.environment[UITestEnvironment.preferencesDirectory],
-      !path.isEmpty
-    {
-      return URL(fileURLWithPath: path, isDirectory: true)
-    }
-    return processDirectory
-  }()
-
-  private static let processDirectory: URL = {
-    let directory = URL.temporaryDirectory.appending(
-      path: "moolah-test-preferences-\(UUID().uuidString)", directoryHint: .isDirectory)
-    atexit {
-      try? FileManager.default.removeItem(at: TemporaryUserDefaults.processDirectory)
-    }
-    return directory
-  }()
+  static let testDirectory = TemporaryTestStorage.directory.appending(
+    path: "preferences", directoryHint: .isDirectory)
 }

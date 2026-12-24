@@ -7,7 +7,7 @@ import Testing
 struct ImportStagingStoreTests {
 
   private func tempDirectory() -> URL {
-    FileManager.default.temporaryDirectory
+    TemporaryTestStorage.directory
       .appendingPathComponent("staging-\(UUID().uuidString)", isDirectory: true)
   }
 
@@ -24,6 +24,70 @@ struct ImportStagingStoreTests {
     let failed = try await store.failedFiles()
     #expect(pending.isEmpty)
     #expect(failed.isEmpty)
+  }
+
+  @Test
+  func openingStoreDoesNotCreateStagingDirectory() async throws {
+    let dir = tempDirectory()
+    defer { cleanup(dir) }
+    let store = try ImportStagingStore(directory: dir)
+    _ = try await store.stagedFiles()
+    #expect(!FileManager.default.fileExists(atPath: dir.path))
+  }
+
+  @Test
+  func corruptedIndexDoesNotLeaveNewUntrackedPayload() async throws {
+    let dir = tempDirectory()
+    defer { cleanup(dir) }
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    try Data("invalid index".utf8).write(to: dir.appending(path: "index.json"))
+    let store = try ImportStagingStore(directory: dir)
+    let id = UUID()
+    let path = await store.stagingPath(for: id)
+    let file = FailedImportFile(
+      id: id, originalFilename: "bad.csv", stagingPath: path,
+      error: "test", parsedAt: Date())
+    await #expect(throws: DecodingError.self) {
+      try await store.stageFailed(file, data: Data("test".utf8))
+    }
+    #expect(!FileManager.default.fileExists(atPath: path.path))
+  }
+
+  @Test
+  func dismissingLastFileRemovesEmptyStagingDirectory() async throws {
+    let dir = tempDirectory()
+    defer { cleanup(dir) }
+    let store = try ImportStagingStore(directory: dir)
+    let id = UUID()
+    let path = await store.stagingPath(for: id)
+    let file = FailedImportFile(
+      id: id, originalFilename: "bad.csv", stagingPath: path,
+      error: "test", parsedAt: Date())
+    try await store.stageFailed(file, data: Data("test".utf8))
+    try await store.dismiss(failedId: id)
+    #expect(!FileManager.default.fileExists(atPath: dir.path))
+  }
+
+  @Test
+  func dismissingOneFilePreservesOtherPendingData() async throws {
+    let dir = tempDirectory()
+    defer { cleanup(dir) }
+    let store = try ImportStagingStore(directory: dir)
+    let firstId = UUID()
+    let secondId = UUID()
+    let first = FailedImportFile(
+      id: firstId, originalFilename: "first.csv",
+      stagingPath: await store.stagingPath(for: firstId),
+      error: "test", parsedAt: Date())
+    let second = FailedImportFile(
+      id: secondId, originalFilename: "second.csv",
+      stagingPath: await store.stagingPath(for: secondId),
+      error: "test", parsedAt: Date())
+    let remaining = Data("remaining".utf8)
+    try await store.stageFailed(first, data: Data("first".utf8))
+    try await store.stageFailed(second, data: remaining)
+    try await store.dismiss(failedId: firstId)
+    #expect(try await store.data(forFailedId: secondId) == remaining)
   }
 
   @Test("stagePending persists the file and its entry survives re-opening the store")
@@ -143,4 +207,56 @@ struct ImportStagingStoreTests {
     let loaded = try await store.data(for: id)
     #expect(loaded == bytes)
   }
+
+  @Test
+  func indexWriteFailureIsRecoveredOnReopen() async throws {
+    let directory = tempDirectory()
+    defer { cleanup(directory) }
+    let store = try ImportStagingStore(directory: directory) { data, url in
+      if url.lastPathComponent == "index.json" { throw CocoaError(.fileWriteNoPermission) }
+      try data.write(to: url, options: .atomic)
+    }
+    let id = UUID()
+    let file = FailedImportFile(
+      id: id, originalFilename: "test.csv", stagingPath: await store.stagingPath(for: id),
+      error: "test", parsedAt: Date())
+    let bytes = Data("bytes".utf8)
+    await #expect(throws: CocoaError.self) {
+      try await store.stageFailed(file, data: bytes)
+    }
+    #expect(FileManager.default.fileExists(atPath: directory.appending(path: "mutation.json").path))
+    let reopened = try ImportStagingStore(directory: directory)
+    #expect(try await reopened.data(forFailedId: id) == bytes)
+    #expect(
+      !FileManager.default.fileExists(atPath: directory.appending(path: "mutation.json").path))
+  }
+
+  @Test
+  func payloadDeletionFailureIsRecoverableOnReopen() async throws {
+    let directory = tempDirectory()
+    defer { cleanup(directory) }
+    let manager = FailingPayloadRemovalFileManager()
+    let store = try ImportStagingStore(directory: directory, fileManager: manager)
+    let id = UUID()
+    let file = FailedImportFile(
+      id: id, originalFilename: "test.csv", stagingPath: await store.stagingPath(for: id),
+      error: "test", parsedAt: Date())
+    try await store.stageFailed(file, data: Data("bytes".utf8))
+    await #expect(throws: CocoaError.self) { try await store.dismiss(failedId: id) }
+    #expect(FileManager.default.fileExists(atPath: file.stagingPath.path))
+    #expect(FileManager.default.fileExists(atPath: directory.appending(path: "mutation.json").path))
+    let reopened = try ImportStagingStore(directory: directory)
+    #expect(try await reopened.failedFiles().isEmpty)
+    #expect(!FileManager.default.fileExists(atPath: directory.path))
+  }
+
 }
+
+private final class FailingPayloadRemovalFileManager: FileManager {
+  override func removeItem(at url: URL) throws {
+    if url.pathExtension == "csv" { throw CocoaError(.fileWriteNoPermission) }
+    try super.removeItem(at: url)
+  }
+}
+
+extension FailingPayloadRemovalFileManager: @unchecked Sendable {}

@@ -25,20 +25,12 @@ final class ImportPreferences {
   private(set) var record = ImportPreferencesRecord()
   private let url: URL
   private let fileManager: FileManager
+  private var invalidated = false
   private let logger = Logger(subsystem: "com.moolah.app", category: "ImportPreferences")
 
   init(directory: URL, fileManager: FileManager = .default) {
     self.url = directory.appendingPathComponent("import-preferences.json")
     self.fileManager = fileManager
-    do {
-      try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-    } catch {
-      let dirPath = directory.path
-      let errDesc = error.localizedDescription
-      logger.error(
-        "Could not create preferences directory at \(dirPath, privacy: .public): \(errDesc, privacy: .public)"
-      )
-    }
     load()
   }
 
@@ -64,7 +56,7 @@ final class ImportPreferences {
   /// Caller is responsible for calling `stopAccessingSecurityScopedResource`
   /// when done.
   func resolveWatchedFolder() -> (url: URL, startedAccess: Bool)? {
-    guard let bookmark = record.watchedFolderBookmark else { return nil }
+    guard !invalidated, let bookmark = record.watchedFolderBookmark else { return nil }
     var isStale = false
     do {
       let url = try URL(
@@ -117,6 +109,8 @@ final class ImportPreferences {
 
   // MARK: - Persistence
 
+  func reloadFromDisk() { load() }
+
   private func load() {
     guard fileManager.fileExists(atPath: url.path) else { return }
     do {
@@ -128,14 +122,41 @@ final class ImportPreferences {
     }
   }
 
+  func invalidate() {
+    invalidated = true
+  }
+
   private func save() {
+    guard !invalidated else { return }
     do {
       let data = try JSONEncoder().encode(record)
+      try fileManager.createDirectory(
+        at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
       try data.write(to: url, options: .atomic)
     } catch {
       logger.error(
         "Failed to save preferences: \(error.localizedDescription, privacy: .public)")
     }
+  }
+
+  /// The old shared settings file had no profile ID. Copy its contents to
+  /// every profile already in the durable index, preserving explicit
+  /// per-profile settings on retry, then retire the old shared file.
+  static func migrateSharedPreferences(root: URL, profileIDs: [UUID]) throws {
+    let fileManager = FileManager.default
+    let filename = "import-preferences.json"
+    let legacy = root.appending(path: filename)
+    guard !profileIDs.isEmpty, fileManager.fileExists(atPath: legacy.path) else { return }
+    let data = try Data(contentsOf: legacy)
+    _ = try JSONDecoder().decode(ImportPreferencesRecord.self, from: data)
+    for id in profileIDs {
+      let directory = root.appending(path: id.uuidString, directoryHint: .isDirectory)
+      let target = directory.appending(path: filename)
+      guard !fileManager.fileExists(atPath: target.path) else { continue }
+      try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+      try data.write(to: target, options: .atomic)
+    }
+    try fileManager.removeItem(at: legacy)
   }
 
   // MARK: - Bookmark options

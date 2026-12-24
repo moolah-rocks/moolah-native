@@ -102,7 +102,7 @@ struct SyncCoordinatorBackfillFlagTests {
     let zoneID = CKRecordZone.ID(
       zoneName: "profile-\(profileId.uuidString)",
       ownerName: CKCurrentUserDefaultName)
-    coordinator.handleZoneDeletedForTesting(zoneID: zoneID)
+    await coordinator.handleZoneDeletedForTesting(zoneID: zoneID)
 
     let key = "com.moolah.sync.backfillScanComplete.\(profileId.uuidString)"
     #expect(defaults.bool(forKey: key) == false)

@@ -161,6 +161,7 @@ final class ProfileSession: Identifiable {
   /// `ProfileSession+SyncCleanup.swift` can cancel a pending bootstrap
   /// during teardown.
   var setUpTask: Task<Void, any Error>?
+  var isClosed = false
   weak var syncCoordinator: SyncCoordinator?
 
   /// Synchronous initialiser — opens the per-profile GRDB queue and
@@ -225,10 +226,11 @@ final class ProfileSession: Identifiable {
     // CSV import: ImportStore owns the pipeline orchestration; the
     // staging store lives per-profile on disk so pending/failed files
     // follow the profile across app restarts.
-    let importPipeline = Self.makeImportPipeline(
+    let importPipeline = try Self.makeImportPipeline(
       backend: backend,
       profileId: profile.id,
-      logger: logger)
+      containerManager: containerManager,
+      usesInjectedDatabase: database != nil)
     self.importStore = importPipeline.importStore
     self.importRuleStore = importPipeline.importRuleStore
     self.importPreferences = importPipeline.preferences
@@ -344,6 +346,7 @@ final class ProfileSession: Identifiable {
   /// Safe to call repeatedly; stop() must be paired with start() for state
   /// hygiene.
   func startFolderWatch() async {
+    guard importStore.acceptsImports else { return }
     await folderWatcher.start()
   }
 
@@ -355,6 +358,7 @@ final class ProfileSession: Identifiable {
   /// Catch-up scan — used at launch / foreground on iOS where the live
   /// watch isn't available.
   func scanWatchedFolder() async {
+    guard importStore.acceptsImports else { return }
     await folderScanner.scanForNewFiles()
   }
 

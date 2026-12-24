@@ -14,6 +14,8 @@ extension SyncCoordinator {
   func saveStateSerialization(_ serialization: CKSyncEngine.State.Serialization) {
     do {
       let data = try JSONEncoder().encode(serialization)
+      try FileManager.default.createDirectory(
+        at: stateFileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
       try data.write(to: stateFileURL, options: .atomic)
     } catch {
       logger.error("Failed to save sync state: \(error, privacy: .public)")
@@ -28,16 +30,19 @@ extension SyncCoordinator {
   /// only signal a future debugger has.
   func deleteStateSerialization() {
     do {
-      try FileManager.default.removeItem(at: stateFileURL)
-    } catch CocoaError.fileNoSuchFile {
-      // Already gone — no-op.
+      try removeStateSerialization()
     } catch {
       logger.error(
-        """
-        Failed to delete sync state at \(self.stateFileURL.path, privacy: .public): \
-        \(error.localizedDescription, privacy: .public)
-        """
+        "Failed to delete sync state at \(self.stateFileURL.path, privacy: .public): \(error.localizedDescription, privacy: .public)"
       )
+    }
+  }
+
+  func removeStateSerialization() throws {
+    do {
+      try FileManager.default.removeItem(at: stateFileURL)
+    } catch CocoaError.fileNoSuchFile {
+      // Already gone.
     }
   }
 }

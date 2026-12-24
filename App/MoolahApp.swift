@@ -87,9 +87,9 @@ struct MoolahApp: App {
 
     // One-shot removal of the obsolete `Caches/{exchange,stock,crypto}`
     // JSON cache directories; rate caches live in per-profile SQLite.
-    // Skipped under UI testing where `Caches` is shared with the host
-    // user's account and we must not mutate it.
-    if uiTestingSeed == nil {
+    // Isolated test launches must never mutate the host user's caches
+    // or persistent application-support directory.
+    if !TemporaryTestStorage.isIsolatedLaunch {
       Self.cleanupLegacyRateCachesOnce()
       Self.cleanupLegacySwiftDataStoresOnce()
     }
@@ -106,7 +106,7 @@ struct MoolahApp: App {
     isUITesting = isUITestingLaunch
     suppressAutomaticMainWindow = Self.shouldSuppressAutomaticMainWindow(
       isUITesting: isUITestingLaunch,
-      isRunningTests: Self.isRunningUnderXCTest())
+      isRunningTests: TemporaryTestStorage.isIsolatedLaunch || Self.isRunningUnderXCTest())
     Self.applySeedProgressFixtures(seed: uiTestingSeed, coordinator: coordinator)
 
     // UI-testing mode must NOT read the user's real UserDefaults; remote
@@ -144,7 +144,8 @@ struct MoolahApp: App {
     _pendingImportsBannerModel = State(initialValue: bannerModel)
     #if os(macOS)
       let mcp = Self.makeMCPController(
-        sessions: sessionManager, isolated: isUITestingLaunch || Self.isRunningUnderXCTest())
+        sessions: sessionManager,
+        isolated: TemporaryTestStorage.isIsolatedLaunch || Self.isRunningUnderXCTest())
       _mcpController = State(initialValue: mcp)
       scriptingBridge.mcpController = mcp
     #endif
@@ -156,7 +157,7 @@ struct MoolahApp: App {
         // UI-testing mode pins the window to the seeded profile; the
         // per-window binding is used only in production launches.
         ProfileWindowView(profileID: uiTestingProfileId ?? profileID)
-          .defaultAppStorage(isUITesting ? .moolahShared : .standard)
+          .defaultAppStorage(TemporaryTestStorage.isIsolatedLaunch ? .moolahShared : .standard)
           .environment(profileStore)
           .environment(sessionManager)
           .environment(containerManager)
@@ -166,10 +167,9 @@ struct MoolahApp: App {
           .environment(\.pendingNavigation, $pendingNavigation)
           .onOpenURL { url in handleURL(url) }
           .task {
-            // Daily backup runs in production launches only; under UI
-            // testing the fixture container is ephemeral, so there is
-            // nothing meaningful to back up.
-            guard uiTestingProfileId == nil else { return }
+            // Isolated fixture containers are ephemeral and must never
+            // write backups to the user's Application Support directory.
+            guard !TemporaryTestStorage.isIsolatedLaunch else { return }
             await backupManager.performDailyBackup(
               profiles: profileStore.profiles,
               containerManager: containerManager
@@ -250,6 +250,7 @@ struct MoolahApp: App {
 
       Settings {
         SettingsView()
+          .defaultAppStorage(TemporaryTestStorage.isIsolatedLaunch ? .moolahShared : .standard)
           .environment(mcpController)
           .environment(profileStore)
           .environment(sessionManager)
@@ -275,6 +276,7 @@ struct MoolahApp: App {
     #else
       WindowGroup {
         ProfileRootView(activeSession: $activeSession)
+          .defaultAppStorage(TemporaryTestStorage.isIsolatedLaunch ? .moolahShared : .standard)
           .environment(profileStore)
           .environment(sessionManager)
           .environment(containerManager)

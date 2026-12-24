@@ -176,6 +176,7 @@ private actor MCPPauseProfileIndex: ProfileIndexRepository {
   }
 
   func upsert(_ profile: Profile) async throws {}
+  func updateExisting(_ profile: Profile) async throws -> Bool { self.profile.id == profile.id }
   func fetchAll() async throws -> [Profile] { [profile] }
 }
 

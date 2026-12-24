@@ -17,9 +17,9 @@ public enum UITestEnvironment {
   /// on the same on-disk directory.
   public static let inboxDirectory = "MOOLAH_UI_TEST_INBOX_DIR"
 
-  /// A per-run temporary directory for isolated UserDefaults suites. The
-  /// test runner owns the directory and removes it after the app exits.
-  public static let preferencesDirectory = "MOOLAH_TEST_PREFERENCES_DIR"
+  /// A per-run temporary directory for test preferences and other files.
+  /// The test runner owns it and removes it after the app exits.
+  public static let storageDirectory = "MOOLAH_TEST_STORAGE_DIR"
 
   /// Set to `"1"` when the app under test should treat an Alchemy API key
   /// as present (`CryptoTokenStore.hasAlchemyApiKey == true`), without

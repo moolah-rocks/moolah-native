@@ -7,7 +7,7 @@ import Testing
 @MainActor
 struct ImportStoreRecentBadgeTests {
   private func makeStore(backend: any BackendProvider) throws -> (ImportStore, URL) {
-    let directory = FileManager.default.temporaryDirectory
+    let directory = TemporaryTestStorage.directory
       .appendingPathComponent("import-store-badge-\(UUID().uuidString)", isDirectory: true)
     let staging = try ImportStagingStore(directory: directory)
     return (

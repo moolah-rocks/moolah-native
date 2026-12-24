@@ -6,14 +6,35 @@ import GRDB
 // reaches none of the session's private state.
 
 extension ProfileSession {
-  /// Per-profile directory under Application Support where CSV import staging
-  /// lives. Not part of the SwiftData store because staging is device-local
-  /// and doesn't sync.
-  nonisolated static func importStagingDirectory(for profileId: UUID) -> URL {
+  /// Persistent, environment-scoped CSV staging root for on-disk profiles.
+  nonisolated static var importStagingRoot: URL {
     URL.moolahScopedApplicationSupport
       .appendingPathComponent("Moolah", isDirectory: true)
       .appendingPathComponent("csv-staging", isDirectory: true)
-      .appendingPathComponent(profileId.uuidString, isDirectory: true)
+  }
+
+  /// In-memory managers and sessions with an injected database get their
+  /// own root inside the test runner's temporary storage.
+  nonisolated static func makeTemporaryImportStagingRoot() -> URL {
+    TemporaryTestStorage.directory.appending(
+      path: "csv-staging-\(UUID().uuidString)", directoryHint: .isDirectory)
+  }
+
+  /// Device-local staging, keyed by profile and storage root.
+  nonisolated static func importStagingDirectory(
+    for profileId: UUID, root: URL = importStagingRoot
+  ) -> URL {
+    root.appendingPathComponent(profileId.uuidString, isDirectory: true)
+  }
+
+  /// Keep fallbacks for temporary profiles within the runner-owned root's
+  /// parent, while preserving the persistent application's scratch path.
+  nonisolated static func importStagingFallbackDirectory(for profileId: UUID, root: URL) -> URL {
+    if root == importStagingRoot {
+      return URL.temporaryDirectory.appending(path: "csv-staging-fallback-\(profileId.uuidString)")
+    }
+    return root.deletingLastPathComponent().appending(
+      path: "\(root.lastPathComponent)-fallback-\(profileId.uuidString)")
   }
 
   /// Per-profile directory containing `data.sqlite` (and its `-wal`/`-shm`

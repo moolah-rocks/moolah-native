@@ -15,26 +15,38 @@ extension ProfileSession {
     let watcher: FolderWatchService
   }
 
+  /// One storage instance for a profile, shared by its sessions until
+  /// permanent deletion. Settings stay device-local alongside staged files.
+  struct ImportStorage {
+    let staging: ImportStagingStore
+    let preferences: ImportPreferences
+  }
+
   /// Builds the complete CSV import pipeline for a profile: staging store,
   /// import rules, folder watch, and wires the delete-after-import default
   /// closure into `ImportStore` before returning.
   static func makeImportPipeline(
     backend: BackendProvider,
     profileId: UUID,
-    logger: Logger
-  ) -> ImportPipeline {
-    let stagingDirectory = ProfileSession.importStagingDirectory(for: profileId)
-    let importStore = Self.makeImportStore(
-      backend: backend,
-      stagingDirectory: stagingDirectory,
-      profileId: profileId,
-      logger: logger
-    )
+    containerManager: ProfileContainerManager?,
+    usesInjectedDatabase: Bool
+  ) throws -> ImportPipeline {
+    let storage =
+      try containerManager?.importStorage(for: profileId)
+      ?? makeImportStorage(
+        root: usesInjectedDatabase ? makeTemporaryImportStagingRoot() : importStagingRoot,
+        profileId: profileId,
+        logger: Logger(subsystem: "com.moolah.app", category: "ProfileSession"))
+    let transferDetection = TransferDetectionCoordinator(
+      transactions: backend.transactions, suggestions: backend.transferSuggestions)
+    let importStore = ImportStore(
+      backend: backend, staging: storage.staging, transferDetection: transferDetection)
+    containerManager?.registerImportStore(importStore, for: profileId)
     let importRuleStore = ImportRuleStore(
       repository: backend.importRules,
       instrumentChanges: backend.instrumentChangeObserver)
     let folderWatch = Self.makeFolderWatch(
-      stagingDirectory: stagingDirectory,
+      preferences: storage.preferences,
       profileId: profileId,
       importStore: importStore
     )
@@ -62,16 +74,12 @@ extension ProfileSession {
     let watcher: FolderWatchService
   }
 
-  /// Builds the folder-watch bundle for a profile. `stagingDirectory` is the
-  /// per-profile CSV staging directory; preferences live in its parent so
-  /// they survive staging-store recreation.
+  /// Builds folder-watch services using the profile-owned settings.
   static func makeFolderWatch(
-    stagingDirectory: URL,
+    preferences: ImportPreferences,
     profileId: UUID,
     importStore: ImportStore
   ) -> FolderWatchServices {
-    let preferencesDirectory = stagingDirectory.deletingLastPathComponent()
-    let preferences = ImportPreferences(directory: preferencesDirectory)
     let scanner = FolderScanService(
       profileId: profileId,
       importStore: importStore,
@@ -79,7 +87,7 @@ extension ProfileSession {
     let watcher = FolderWatchService(
       importStore: importStore,
       preferences: preferences,
-      scanner: scanner)
+      scan: { await scanner.scanForNewFiles() })
     return FolderWatchServices(preferences: preferences, scanner: scanner, watcher: watcher)
   }
 
@@ -92,25 +100,20 @@ extension ProfileSession {
   /// tmp directory or sandbox denial that also denies the fallback), the
   /// failure is logged at fault level and the app crashes — there is no
   /// further degradation path that keeps the user's data safe.
-  static func makeImportStore(
-    backend: BackendProvider,
-    stagingDirectory: URL,
+  static func makeImportStorage(
+    root: URL,
     profileId: UUID,
     logger: Logger
-  ) -> ImportStore {
-    let transferDetection = TransferDetectionCoordinator(
-      transactions: backend.transactions,
-      suggestions: backend.transferSuggestions)
+  ) -> ImportStorage {
+    let directory = importStagingDirectory(for: profileId, root: root)
+    let preferences = ImportPreferences(directory: directory)
     do {
-      let staging = try ImportStagingStore(directory: stagingDirectory)
-      return ImportStore(
-        backend: backend, staging: staging, transferDetection: transferDetection)
+      let staging = try ImportStagingStore(directory: directory)
+      return ImportStorage(staging: staging, preferences: preferences)
     } catch {
-      let fallback = FileManager.default.temporaryDirectory
-        .appendingPathComponent("csv-staging-fallback-\(profileId.uuidString)")
-      let stagingPath = stagingDirectory.path
+      let fallback = importStagingFallbackDirectory(for: profileId, root: root)
       logger.error(
-        "Failed to open CSV import staging at \(stagingPath, privacy: .public): \(error.localizedDescription, privacy: .public). Falling back to tmp."
+        "Failed to open CSV import staging at \(directory.path, privacy: .public): \(error.localizedDescription, privacy: .public). Falling back to tmp."
       )
       guard let staging = try? ImportStagingStore(directory: fallback) else {
         logger.fault(
@@ -119,8 +122,7 @@ extension ProfileSession {
         fatalError(
           "ImportStagingStore failed to open at both primary and tmp fallback paths.")
       }
-      return ImportStore(
-        backend: backend, staging: staging, transferDetection: transferDetection)
+      return ImportStorage(staging: staging, preferences: preferences)
     }
   }
 }

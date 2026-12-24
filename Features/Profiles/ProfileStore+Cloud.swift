@@ -8,53 +8,54 @@ extension ProfileStore {
 
   // MARK: - Cloud Profile Loading
 
-  /// Loads the cloud profile list from `profile-index.sqlite`. The fetch
-  /// itself runs off the main actor; the returned profiles are applied
-  /// back on the main actor via `applyLoadedProfiles(_:isInitialLoad:)`.
-  /// One main-actor tick passes between the call and the visible state
-  /// change. SwiftUI `@Observable` propagation handles the deferred
-  /// update transparently.
+  /// Load an authoritative index snapshot only after optimistic index
+  /// mutations have settled. Generation checks reject a stale read that
+  /// completes after a newer load or mutation has started.
   func loadCloudProfiles(isInitialLoad: Bool = false) {
     guard let containerManager else { return }
+    guard indexMutationCount == 0, !isApplyingCloudLoad else {
+      needsCloudReload = true
+      return
+    }
+    cloudLoadGeneration &+= 1
+    let generation = cloudLoadGeneration
     let repo = containerManager.profileIndexRepository
     let task = Task { [weak self] in
       do {
-        let loaded = try await repo.fetchAll()
-        self?.applyLoadedProfiles(loaded, isInitialLoad: isInitialLoad)
+        let snapshot = try await repo.lifecycleSnapshot()
+        guard let self, self.cloudLoadGeneration == generation, self.indexMutationCount == 0,
+          !Task.isCancelled
+        else { return }
+        self.isApplyingCloudLoad = true
+        defer {
+          self.isApplyingCloudLoad = false
+          self.resumeDeferredCloudLoad()
+        }
+        await self.applyLoadedProfiles(
+          snapshot, isInitialLoad: isInitialLoad, generation: generation)
       } catch {
-        self?.logger.error(
-          "Failed to load cloud profiles: \(error, privacy: .public)")
+        self?.logger.error("Failed to load cloud profiles: \(error, privacy: .public)")
       }
     }
     trackMutation(task)
   }
 
-  /// Applies a freshly-loaded cloud profile list. Mirrors the contract
-  /// of the previous synchronous fetch: in-place state mutation, the
-  /// auto-activate guard, the remote-deletion cleanup, and the
-  /// pending-retry cancel.
-  ///
-  /// Race-condition guard: the GRDB writes triggered by `addProfile`
-  /// are fire-and-forget. If `loadCloudProfiles` reads the table
-  /// after one optimistic add has committed but before another, a
-  /// blind `profiles = loaded` assignment would drop the still
-  /// in-flight addition and the UI would briefly show fewer
-  /// profiles. On the **initial** load we therefore *merge* `loaded`
-  /// onto the in-memory list rather than replacing it: ids that
-  /// appear in `loaded` win (so a fresher remote-imported version
-  /// supersedes the optimistic one), and ids that exist only
-  /// in-memory are preserved. Subsequent loads (`isInitialLoad ==
-  /// false`, e.g. driven by a remote-change notification) keep the
-  /// authoritative replace semantics so genuine remote deletions
-  /// still propagate.
-  private func applyLoadedProfiles(_ loaded: [Profile], isInitialLoad: Bool) {
-    let previousCloudProfiles = profiles
+  private func applyLoadedProfiles(
+    _ snapshot: GRDBProfileIndexRepository.LifecycleSnapshot, isInitialLoad: Bool, generation: Int
+  ) async {
+    containerManager?.migrateLegacyImportPreferences()
+    let loaded = snapshot.profiles
+    let loadedIDs = Set(loaded.map(\.id))
     if isInitialLoad {
-      let loadedIDs = Set(loaded.map(\.id))
-      let localOnly = profiles.filter { !loadedIDs.contains($0.id) }
+      let deletedIDs = Set(snapshot.pendingCleanupIDs)
+      let localOnly = profiles.filter { !loadedIDs.contains($0.id) && !deletedIDs.contains($0.id) }
       profiles = loaded + localOnly
     } else {
       profiles = loaded
+    }
+    if let activeProfileID, snapshot.pendingCleanupIDs.contains(activeProfileID) {
+      self.activeProfileID = profiles.first?.id
+      saveActiveProfileID()
     }
     logger.debug("Loaded \(self.profiles.count) cloud profiles")
 
@@ -65,6 +66,19 @@ extension ProfileStore {
       cancelPendingRetry()
     }
 
+    reconcileActiveProfile()
+
+    // Process only durable cleanup intents from committed deletions or
+    // account resets, never infer destructive work from a snapshot diff.
+    for id in snapshot.pendingCleanupIDs where !loadedIDs.contains(id) {
+      guard cloudLoadGeneration == generation, indexMutationCount == 0 else { break }
+      if await finishProfileDeletion(id) {
+        logger.info("Removed local storage for deleted profile \(id)")
+      }
+    }
+  }
+
+  private func reconcileActiveProfile() {
     // Auto-select a profile when none is active AND there is exactly one
     // profile in total (e.g. new device receiving its first cloud profile
     // from another device). Suppressed when `WelcomeView` is mid-create —
@@ -85,21 +99,6 @@ extension ProfileStore {
       logger.debug(
         "Skipped auto-select — \(profileCount) profiles present, picker will choose"
       )
-    }
-
-    // Tear down stores for profiles deleted on another device. Skipped
-    // on the initial load for the same reason as the empty-result
-    // guard above: a stale-empty read could otherwise erase the active
-    // profile and tear down its store before later loads return the
-    // real list.
-    if !isInitialLoad {
-      let newIDs = Set(profiles.map(\.id))
-      for oldProfile in previousCloudProfiles where !newIDs.contains(oldProfile.id) {
-        logger.info(
-          "Cloud profile \(oldProfile.id) was removed remotely — cleaning up local store")
-        containerManager?.deleteStore(for: oldProfile.id)
-        onProfileRemoved?(oldProfile.id)
-      }
     }
 
     // Recover from a stale `activeProfileID` that points to a profile

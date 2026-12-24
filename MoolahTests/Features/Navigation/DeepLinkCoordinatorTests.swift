@@ -9,12 +9,12 @@ import Testing
 struct DeepLinkCoordinatorTests {
 
   private func tempDirectory() -> URL {
-    FileManager.default.temporaryDirectory
+    TemporaryTestStorage.directory
       .appendingPathComponent("deep-link-coord-\(UUID().uuidString)", isDirectory: true)
   }
 
   private func tempStagingDirectory() -> URL {
-    FileManager.default.temporaryDirectory
+    TemporaryTestStorage.directory
       .appendingPathComponent("import-store-deep-\(UUID().uuidString)", isDirectory: true)
   }
 

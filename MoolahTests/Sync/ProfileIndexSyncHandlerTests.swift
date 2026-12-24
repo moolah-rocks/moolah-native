@@ -217,7 +217,7 @@ struct ProfileIndexSyncHandlerTests {
     try repository.applyRemoteChangesSync(
       saved: profiles.map { ProfileRow(domain: $0) }, deleted: [])
 
-    handler.deleteLocalData()
+    try handler.deleteLocalData()
 
     #expect(try repository.allRowIdsSync().isEmpty)
   }

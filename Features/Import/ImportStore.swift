@@ -33,6 +33,8 @@ final class ImportStore {
   // Package-internal for the queue implementation in `ImportStore+Queue.swift`.
   var importQueueGeneration = 0
   var importQueueTail: Task<Void, Never>?
+  var acceptsImports = true
+  var importTasks: [Int: Task<ImportSessionResult, Never>] = [:]
 
   // Package-internal: the pipeline / resolution / transactions extension
   // files reach the injected dependencies and logger.

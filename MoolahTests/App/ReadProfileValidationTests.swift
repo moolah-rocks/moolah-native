@@ -86,5 +86,10 @@ private actor MutableReadProfileIndex: ProfileIndexRepository {
   func remove() { profile = nil }
   func profile(forID id: UUID) async throws -> Profile? { profile?.id == id ? profile : nil }
   func upsert(_ profile: Profile) async throws { self.profile = profile }
+  func updateExisting(_ profile: Profile) async throws -> Bool {
+    guard self.profile?.id == profile.id else { return false }
+    self.profile = profile
+    return true
+  }
   func fetchAll() async throws -> [Profile] { profile.map { [$0] } ?? [] }
 }

@@ -55,9 +55,11 @@ final class ProfileStore {
   /// the store can append to it.
   private(set) var pendingMutationTasks: [Task<Void, Never>] = []
 
-  /// Called when a cloud profile is removed (locally or via remote sync).
-  /// Used by SessionManager to tear down the corresponding ProfileSession.
-  var onProfileRemoved: ((UUID) -> Void)?
+  var indexMutationTail: Task<Void, Never>?
+  var indexMutationCount = 0
+  var cloudLoadGeneration = 0
+  var needsCloudReload = false
+  var isApplyingCloudLoad = false
 
   // internal (was private) so the `+Cloud` extension can reach the injected
   // dependencies and logger.
@@ -81,6 +83,8 @@ final class ProfileStore {
     !profiles.isEmpty
   }
 
+  // MARK: - Initialization
+
   init(
     defaults: UserDefaults = .moolahShared,
     containerManager: ProfileContainerManager? = nil,
@@ -90,6 +94,7 @@ final class ProfileStore {
     self.containerManager = containerManager
     self.syncCoordinator = syncCoordinator
     loadFromDefaults()
+    containerManager?.registerProfileStore(self)
     if let containerManager {
       // Synchronous initial population so the first scene tick already
       // sees the on-disk profiles. Required so `ProfileWindowView`
@@ -145,17 +150,20 @@ final class ProfileStore {
     }
   }
 
+  // MARK: - Profile mutations
+
   func addProfile(_ profile: Profile) {
     guard let containerManager else {
       logger.error("Cannot add CloudKit profile without ProfileContainerManager")
       return
     }
+    guard !containerManager.isResettingAccount else { return }
     // Snapshot prior state so the GRDB-write Task can roll back the
     // optimistic in-memory mutation if the upsert throws.
     let previousActiveID = activeProfileID
     profiles.append(profile)
     let isFirstProfile = profiles.count == 1
-    let task = Task { [weak self] in
+    _ = scheduleIndexMutation { [weak self] in
       do {
         try await containerManager.profileIndexRepository.upsert(profile)
       } catch {
@@ -172,7 +180,6 @@ final class ProfileStore {
         self?.logger.error("Failed to save CloudKit profile: \(error, privacy: .public)")
       }
     }
-    trackMutation(task)
 
     if isFirstProfile {
       activeProfileID = profile.id
@@ -181,36 +188,8 @@ final class ProfileStore {
     logger.debug("Added profile: \(profile.label) (\(profile.id))")
   }
 
-  /// Adds a profile and does not return until its profile-index row is
-  /// durable. Import uses this path so post-import sync cannot construct a
-  /// per-profile handler before metadata such as `defaultTaxOwnerId` exists.
-  func addProfilePersisting(_ profile: Profile) async throws {
-    guard let containerManager else {
-      logger.error("Cannot add CloudKit profile without ProfileContainerManager")
-      return
-    }
-    let previousActiveID = activeProfileID
-    profiles.append(profile)
-    let isFirstProfile = profiles.count == 1
-    if isFirstProfile {
-      activeProfileID = profile.id
-      saveActiveProfileID()
-    }
-
-    do {
-      try await containerManager.profileIndexRepository.upsert(profile)
-      logger.debug("Added and persisted profile: \(profile.label) (\(profile.id))")
-    } catch {
-      profiles.removeAll { $0.id == profile.id }
-      if isFirstProfile, activeProfileID == profile.id {
-        activeProfileID = previousActiveID
-        saveActiveProfileID()
-      }
-      throw error
-    }
-  }
-
   func removeProfile(_ id: UUID) {
+    guard containerManager?.isResettingAccount != true else { return }
     guard let index = profiles.firstIndex(where: { $0.id == id }) else {
       logger.debug("Removed profile: \(id) — not present")
       return
@@ -227,33 +206,18 @@ final class ProfileStore {
     }
 
     if let containerManager {
-      // Evict the in-memory GRDB-queue cache immediately so synchronous
-      // observers (e.g. `ExportCoordinator`'s import rollback path)
-      // see a consistent view. The on-disk teardown stays inside the
-      // Task and is gated on the GRDB index-row delete succeeding.
-      containerManager.evictCachedStore(for: id)
-      // Delete order matters. The GRDB profile-index row is deleted
-      // FIRST: a remote sync that observes only the index row delete
-      // can re-create the per-profile files on the next pull, so the
-      // user's per-profile data is unaffected by an interrupted
-      // delete. The reverse ordering (delete files first, then
-      // index) would leave a tombstone-resurrect window — if the
-      // GRDB delete failed after the files were gone, the index row
-      // would survive and resurrect a profile whose data has been
-      // wiped on disk. Per-profile file deletion happens only after
-      // the index delete succeeds.
-      let task = Task { [weak self] in
+      // Leave the session, queue and pending sync edits intact until the
+      // profile-index deletion commits. A failed delete only rolls back
+      // the optimistic list mutation.
+      _ = scheduleIndexMutation { [weak self] in
         do {
-          _ = try await containerManager.profileIndexRepository.delete(id: id)
-          // Index row is gone on disk — now wipe per-profile files
-          // (GRDB queue, sync state, CloudKit zone).
-          containerManager.deleteStore(for: id)
+          try await containerManager.profileIndexRepository.deleteKnownProfile(id: id)
+          if let self {
+            await self.finishProfileDeletion(id)
+          } else {
+            await containerManager.deleteStore(for: id)
+          }
         } catch {
-          // Roll back: re-insert the profile at its original position
-          // and restore the active id. The per-profile files were not
-          // touched, so no file-system rollback is needed. The cache
-          // entries we evicted above are recoverable lazily — the next
-          // `database(for:)` call will repopulate them.
           if let self {
             let insertIndex = min(previousIndex, self.profiles.count)
             self.profiles.insert(previousProfile, at: insertIndex)
@@ -266,32 +230,8 @@ final class ProfileStore {
           }
         }
       }
-      trackMutation(task)
-    } else {
-      // No container manager (test/preview path). Optimistic in-memory
-      // removal stands; nothing to roll back.
     }
-    onProfileRemoved?(id)
     logger.debug("Removed profile: \(id)")
-  }
-
-  /// Removes a profile only after its profile-index deletion commits. Import
-  /// rollback uses this path so an asynchronous profile reload cannot
-  /// resurrect metadata between an in-memory removal and the durable delete.
-  func removeProfilePersisting(_ id: UUID) async throws {
-    guard profiles.contains(where: { $0.id == id }) else { return }
-    if let containerManager {
-      _ = try await containerManager.profileIndexRepository.delete(id: id)
-      containerManager.evictCachedStore(for: id)
-      containerManager.deleteStore(for: id)
-    }
-    profiles.removeAll { $0.id == id }
-    if activeProfileID == id {
-      activeProfileID = profiles.first?.id
-      saveActiveProfileID()
-    }
-    onProfileRemoved?(id)
-    logger.debug("Removed and persisted profile deletion: \(id)")
   }
 
   func setActiveProfile(_ id: UUID) {
@@ -302,7 +242,7 @@ final class ProfileStore {
   }
 
   func updateProfile(_ profile: Profile) {
-    guard let containerManager else { return }
+    guard let containerManager, !containerManager.isResettingAccount else { return }
     guard let index = profiles.firstIndex(where: { $0.id == profile.id }) else { return }
     // Snapshot the prior profile so the GRDB-write Task can restore it
     // on failure. Capturing by value is enough because `Profile` is a
@@ -310,9 +250,9 @@ final class ProfileStore {
     let previousProfile = profiles[index]
     profiles[index] = profile
 
-    let task = Task { [weak self] in
+    _ = scheduleIndexMutation { [weak self] in
       do {
-        try await containerManager.profileIndexRepository.upsert(profile)
+        _ = try await containerManager.profileIndexRepository.updateExisting(profile)
       } catch {
         // Roll back: restore the previous profile by id (the index may
         // have shifted if other mutations interleaved, so look it up
@@ -324,43 +264,16 @@ final class ProfileStore {
           "Failed to save CloudKit profile update: \(error, privacy: .public)")
       }
     }
-    trackMutation(task)
     logger.debug("Updated profile: \(profile.label)")
-  }
-
-  @discardableResult
-  func updateProfilePersisting(
-    id: UUID,
-    applying update: (inout Profile) -> Void
-  ) async throws -> Profile? {
-    guard let containerManager else {
-      guard let index = profiles.firstIndex(where: { $0.id == id }) else { return nil }
-      update(&profiles[index])
-      return profiles[index]
-    }
-
-    while true {
-      guard let index = profiles.firstIndex(where: { $0.id == id }) else { return nil }
-      let base = profiles[index]
-      var updated = base
-      update(&updated)
-      guard updated != base else { return base }
-
-      try await containerManager.profileIndexRepository.upsert(updated)
-      guard let currentIndex = profiles.firstIndex(where: { $0.id == id }) else { return nil }
-      guard profiles[currentIndex] != base else {
-        profiles[currentIndex] = updated
-        logger.debug("Updated profile: \(updated.label)")
-        return updated
-      }
-    }
   }
 
   // MARK: - Validated mutations
 
   /// Validates iCloud availability then adds the profile. Returns true on success.
   func validateAndAddProfile(_ profile: Profile) async -> Bool {
-    guard await validateiCloudAvailability() else { return false }
+    guard await validateiCloudAvailability(), containerManager?.isResettingAccount != true else {
+      return false
+    }
     addProfile(profile)
     return true
   }
