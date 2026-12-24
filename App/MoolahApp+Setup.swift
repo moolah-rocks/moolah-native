@@ -46,33 +46,6 @@ extension MoolahApp {
     isRunningTests && !isUITesting
   }
 
-  /// Build the `ProfileContainerManager` — either backed by the user's
-  /// on-disk profile index or, under UI testing, by an in-memory one
-  /// hydrated from the requested seed.
-  static func makeContainerSetup(uiTestingSeed: UITestSeed?) -> ContainerSetup {
-    do {
-      if let seed = uiTestingSeed {
-        UnifiedInstrumentIdentityMigration.resetGateFlag(in: .moolahShared)
-        UnifiedInstrumentIdentityAliasCleanup.resetGateFlag(in: .moolahShared)
-        let manager = try ProfileContainerManager.forTesting()
-        let profile = try UITestSeedHydrator.hydrate(seed, into: manager)
-        return ContainerSetup(manager: manager, uiTestingProfileId: profile?.id)
-      }
-
-      let profileIndexURL = URL.moolahScopedApplicationSupport
-        .appending(path: "Moolah", directoryHint: .isDirectory)
-        .appending(path: "profile-index.sqlite")
-      let profileIndexDatabase = try ProfileIndexDatabase.open(at: profileIndexURL)
-
-      let manager = ProfileContainerManager(
-        profileIndexDatabase: profileIndexDatabase
-      )
-      return ContainerSetup(manager: manager, uiTestingProfileId: nil)
-    } catch {
-      fatalError("Failed to initialize ProfileContainerManager: \(error)")
-    }
-  }
-
   /// Wire the sync coordinator to reload profiles on remote changes only
   /// for production launches. Test contexts must not reach for real iCloud:
   ///   - XCTest: the test binary is signed with the production iCloud
@@ -94,8 +67,8 @@ extension MoolahApp {
       logger.info("Running under --ui-testing — skipping CloudKit sync coordinator")
       return
     }
-    if isRunningTests {
-      logger.info("Running under XCTest — skipping CloudKit sync coordinator")
+    if TemporaryTestStorage.isIsolatedLaunch || isRunningTests {
+      logger.info("Running under an isolated test launch — skipping CloudKit sync coordinator")
       return
     }
     guard CloudKitAuthProvider.isCloudKitAvailable else {
@@ -188,8 +161,7 @@ extension MoolahApp {
     return .moolahShared
   }
 
-  /// Build the `SessionManager` and wire its `onProfileRemoved` cleanup
-  /// hook. The hook closure captures the manager and coordinator weakly
+  /// Build the `SessionManager` and wire the profile storage cleanup hooks. The hook closure captures the manager and coordinator weakly
   /// so a cleanup hop after profile deletion doesn't keep them alive
   /// past the app's lifetime.
   static func makeSessionManager(
@@ -210,13 +182,8 @@ extension MoolahApp {
     // `containerManager.deleteStore` is about to invalidate the
     // per-profile `DatabaseQueue`; the coordinator's cached handler /
     // bundle would otherwise outlive it.
-    store.onProfileRemoved = { [weak sessionManager, weak coordinator] profileID in
+    setup.manager.prepareProfileRemoval = { [weak sessionManager] profileID in
       sessionManager?.removeSession(for: profileID)
-      coordinator?.evictCachedState(for: profileID)
-      // Drop the deleted profile's queued pending changes so stale saves
-      // can't wedge the upload queue (issue #1087). Genuine-deletion path
-      // only — never the data-format-incompatibility gate.
-      coordinator?.purgePendingChanges(forProfileZone: profileID)
     }
     configureAutomationService(
       store: store, sessionManager: sessionManager, containerManager: setup.manager,

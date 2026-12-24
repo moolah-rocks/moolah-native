@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import OSLog
 
@@ -83,17 +84,50 @@ actor ImportStagingStore {
 
   enum StagingError: Error, Equatable, Sendable {
     case notFound(id: UUID)
+    case invalidated
   }
 
+  private let directory: URL
   private let indexURL: URL
   private let filesDirectory: URL
   private let fileManager: FileManager
+  private let writeData: @Sendable (Data, URL) throws -> Void
+  private let mutationURL: URL
+  private let payloadURL: URL
+  private var invalidated = false
 
-  init(directory: URL, fileManager: FileManager = .default) throws {
+  init(
+    directory: URL,
+    fileManager: FileManager = .default,
+    writeData: @escaping @Sendable (Data, URL) throws -> Void = { data, url in
+      try data.write(to: url, options: .atomic)
+    }
+  ) throws {
+    self.directory = directory
     self.indexURL = directory.appendingPathComponent("index.json")
     self.filesDirectory = directory.appendingPathComponent("files", isDirectory: true)
     self.fileManager = fileManager
-    try fileManager.createDirectory(at: filesDirectory, withIntermediateDirectories: true)
+    self.writeData = writeData
+    self.mutationURL = directory.appendingPathComponent("mutation.json")
+    self.payloadURL = directory.appendingPathComponent("mutation-payload")
+    // Validate the closest existing ancestor without creating any staging
+    // directories. A profile that never stages a file needs no disk entry.
+    try Self.validateWritableAncestor(of: filesDirectory, fileManager: fileManager)
+  }
+
+  private static func validateWritableAncestor(of url: URL, fileManager: FileManager) throws {
+    var candidate = url
+    var isDirectory: ObjCBool = false
+    while !fileManager.fileExists(atPath: candidate.path, isDirectory: &isDirectory) {
+      let parent = candidate.deletingLastPathComponent()
+      guard parent != candidate else {
+        throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: candidate.path])
+      }
+      candidate = parent
+    }
+    guard isDirectory.boolValue, fileManager.isWritableFile(atPath: candidate.path) else {
+      throw CocoaError(.fileWriteNoPermission, userInfo: [NSFilePathErrorKey: candidate.path])
+    }
   }
 
   /// Compute the canonical on-disk path for a newly-staged file id. Callers
@@ -106,11 +140,11 @@ actor ImportStagingStore {
   // MARK: - Pending
 
   func stagePending(_ file: PendingSetupFile, data: Data) throws {
-    try data.write(to: file.stagingPath, options: .atomic)
+    try Task.checkCancellation()
     var index = try load()
     index.pending.removeAll { $0.id == file.id }  // idempotent re-stage
     index.pending.append(file)
-    try save(index)
+    try stagePayload(data, at: file.stagingPath, index: index)
   }
 
   func pendingFiles() throws -> [PendingSetupFile] {
@@ -119,29 +153,21 @@ actor ImportStagingStore {
 
   func dismiss(pendingId: UUID) throws {
     var index = try load()
-    if let match = index.pending.first(where: { $0.id == pendingId }) {
-      do {
-        try fileManager.removeItem(at: match.stagingPath)
-      } catch {
-        stagingLogger.warning(
-          "Could not delete dismissed pending file: \(error.localizedDescription, privacy: .public)"
-        )
-      }
-    } else {
+    guard let match = index.pending.first(where: { $0.id == pendingId }) else {
       throw StagingError.notFound(id: pendingId)
     }
     index.pending.removeAll { $0.id == pendingId }
-    try save(index)
+    try dismissPayload(at: match.stagingPath, index: index)
   }
 
   // MARK: - Failed
 
   func stageFailed(_ file: FailedImportFile, data: Data) throws {
-    try data.write(to: file.stagingPath, options: .atomic)
+    try Task.checkCancellation()
     var index = try load()
     index.failed.removeAll { $0.id == file.id }
     index.failed.append(file)
-    try save(index)
+    try stagePayload(data, at: file.stagingPath, index: index)
   }
 
   func failedFiles() throws -> [FailedImportFile] {
@@ -157,18 +183,11 @@ actor ImportStagingStore {
 
   func dismiss(failedId: UUID) throws {
     var index = try load()
-    if let match = index.failed.first(where: { $0.id == failedId }) {
-      do {
-        try fileManager.removeItem(at: match.stagingPath)
-      } catch {
-        stagingLogger.warning(
-          "Could not delete dismissed failed file: \(error.localizedDescription, privacy: .public)")
-      }
-    } else {
+    guard let match = index.failed.first(where: { $0.id == failedId }) else {
       throw StagingError.notFound(id: failedId)
     }
     index.failed.removeAll { $0.id == failedId }
-    try save(index)
+    try dismissPayload(at: match.stagingPath, index: index)
   }
 
   /// Load the raw bytes of a staged pending file — used when the
@@ -191,6 +210,104 @@ actor ImportStagingStore {
     return try Data(contentsOf: match.stagingPath)
   }
 
+  // MARK: - File lifecycle
+
+  /// A durable intent makes both payload writes and dismissals recoverable
+  /// after an I/O failure or an interrupted app process. The sidecar bytes
+  /// survive until the new index and payload changes have both committed.
+  private enum MutationKind: String, Codable {
+    case stage
+    case dismiss
+  }
+
+  private struct Mutation: Codable {
+    let kind: MutationKind
+    let path: URL
+    let index: Index
+  }
+
+  private func stagePayload(_ data: Data, at path: URL, index: Index) throws {
+    try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+    try writeData(data, payloadURL)
+    do {
+      try writeData(
+        JSONEncoder().encode(Mutation(kind: .stage, path: path, index: index)), mutationURL)
+    } catch {
+      // No intent was committed. A subsequent load can discard the unused
+      // sidecar even if removing it now fails.
+      do {
+        try removeIfPresent(payloadURL)
+      } catch {
+        stagingLogger.warning(
+          "Could not remove uncommitted staging payload: \(error.localizedDescription, privacy: .public)"
+        )
+      }
+      pruneEmptyDirectories()
+      throw error
+    }
+    try recoverMutation()
+  }
+
+  private func dismissPayload(at path: URL, index: Index) throws {
+    try writeData(
+      JSONEncoder().encode(Mutation(kind: .dismiss, path: path, index: index)), mutationURL)
+    try recoverMutation()
+  }
+
+  /// Finish any committed intent before interpreting the index. A failed
+  /// operation retains the intent so opening the store retries it safely.
+  private func recoverMutation() throws {
+    if fileManager.fileExists(atPath: mutationURL.path) {
+      let mutation = try JSONDecoder().decode(Mutation.self, from: Data(contentsOf: mutationURL))
+      switch mutation.kind {
+      case .stage:
+        let data = try Data(contentsOf: payloadURL)
+        try fileManager.createDirectory(at: filesDirectory, withIntermediateDirectories: true)
+        try writeData(data, mutation.path)
+        try save(mutation.index)
+      case .dismiss:
+        try save(mutation.index)
+        if !mutation.index.pending.contains(where: { $0.stagingPath == mutation.path })
+          && !mutation.index.failed.contains(where: { $0.stagingPath == mutation.path })
+        {
+          try removeIfPresent(mutation.path)
+        }
+      }
+      try removeIfPresent(mutationURL)
+    }
+    try removeIfPresent(payloadURL)
+    pruneEmptyDirectories()
+  }
+
+  /// Permanent profile removal shares the actor that owns staging writes.
+  /// Once this returns, the manager can remove the directory without any
+  /// old session being able to recreate it.
+  func invalidate() {
+    invalidated = true
+  }
+
+  private func removeIfPresent(_ path: URL) throws {
+    do {
+      try fileManager.removeItem(at: path)
+    } catch let error as NSError
+      where error.domain == NSCocoaErrorDomain && error.code == NSFileNoSuchFileError
+    {
+      // Already removed.
+    }
+  }
+
+  private func pruneEmptyDirectories() {
+    // rmdir removes only an empty directory, even if another writer made
+    // a file between operations. Never recursively remove pending CSVs.
+    for url in [filesDirectory, directory] {
+      guard Darwin.rmdir(url.path) != 0 else { continue }
+      let errorCode = errno
+      guard errorCode != ENOENT, errorCode != ENOTEMPTY else { continue }
+      stagingLogger.warning(
+        "Could not remove empty staging directory: \(errorCode, privacy: .public)")
+    }
+  }
+
   // MARK: - Persistence
 
   private struct Index: Codable {
@@ -199,13 +316,19 @@ actor ImportStagingStore {
   }
 
   private func load() throws -> Index {
+    guard !invalidated else { throw StagingError.invalidated }
+    try recoverMutation()
     guard fileManager.fileExists(atPath: indexURL.path) else { return Index() }
     let data = try Data(contentsOf: indexURL)
     return try JSONDecoder().decode(Index.self, from: data)
   }
 
   private func save(_ index: Index) throws {
+    if index.pending.isEmpty && index.failed.isEmpty {
+      try removeIfPresent(indexURL)
+      return
+    }
     let data = try JSONEncoder().encode(index)
-    try data.write(to: indexURL, options: .atomic)
+    try writeData(data, indexURL)
   }
 }

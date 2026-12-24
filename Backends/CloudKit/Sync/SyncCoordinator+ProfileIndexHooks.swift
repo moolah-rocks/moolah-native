@@ -27,6 +27,7 @@ extension SyncCoordinator {
     containerManager.profileIndexRepository.attachSyncHooks(
       onRecordChanged: { [weak self] id in
         Task { @MainActor [weak self] in
+          self?.containerManager.cancelCloudKitZoneDeletion(for: id)
           self?.queueSave(recordType: ProfileRow.recordType, id: id, zoneID: zoneID)
         }
       },
@@ -36,4 +37,19 @@ extension SyncCoordinator {
         }
       })
   }
+  /// Builds the `@Sendable` closure that the profile-index handler
+  /// fires after applying remote `InstrumentRecord` rows. Hops to
+  /// `@MainActor` to invoke `notifyExternalChange()` on the registry;
+  /// `nil` registry → no-op closure.
+  static func makeInstrumentRemoteChangeFanOut(
+    registry: GRDBInstrumentRegistryRepository?
+  ) -> @Sendable () -> Void {
+    guard let registry else { return {} }
+    return { [weak registry] in
+      Task { @MainActor [weak registry] in
+        registry?.notifyExternalChange()
+      }
+    }
+  }
+
 }

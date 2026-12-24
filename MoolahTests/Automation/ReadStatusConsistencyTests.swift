@@ -48,5 +48,10 @@ private actor ReadStatusChangingIndex: ProfileIndexRepository {
     return captured
   }
   func upsert(_ profile: Profile) async throws { self.profile = profile }
+  func updateExisting(_ profile: Profile) async throws -> Bool {
+    guard self.profile.id == profile.id else { return false }
+    self.profile = profile
+    return true
+  }
   func fetchAll() async throws -> [Profile] { [profile] }
 }

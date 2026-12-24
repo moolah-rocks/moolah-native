@@ -30,8 +30,7 @@ extension SyncCoordinator {
     // the two act on disjoint zones (reconcile purges dead-profile DATA pending;
     // replay re-issues index `ProfileRecord` + live-profile data deletions), so
     // the order is conflict-free. See `SyncCoordinator+DeletionReplay`.
-    await replayDeletionJournal()
-    guard !Task.isCancelled else { return }
+    guard await replayInitialDeletionIntents() else { return }
     await runUnifiedIdentityMigration()  // Before backfill; see method doc.
     guard !Task.isCancelled else { return }
     let aliasDeletedCount = await runUnifiedIdentityAliasCleanup()  // After identity migration; before backfill.
@@ -83,4 +82,14 @@ extension SyncCoordinator {
       await sendChanges()
     }
   }
+
+  private func replayInitialDeletionIntents() async -> Bool {
+    await replayDeletionJournal()
+    guard !Task.isCancelled else { return false }
+    await containerManager.replayLocalProfileCleanup()
+    guard !Task.isCancelled else { return false }
+    await containerManager.replayCloudKitZoneDeletions()
+    return !Task.isCancelled
+  }
+
 }

@@ -42,7 +42,7 @@ class MoolahUITestCase: XCTestCase {
     // The test runner and app must share storage outside the runner's
     // sandbox container. Register cleanup before any launch step can fail.
     let runRoot =
-      ProcessInfo.processInfo.environment[UITestEnvironment.preferencesDirectory]
+      ProcessInfo.processInfo.environment[UITestEnvironment.storageDirectory]
       .map { URL(fileURLWithPath: $0, isDirectory: true) }
       ?? URL(fileURLWithPath: "/private/tmp", isDirectory: true)
     let directory = runRoot.appending(
@@ -63,7 +63,7 @@ class MoolahUITestCase: XCTestCase {
         app.application.terminate()
       }
     }
-    // The app must be terminated before removing its on-disk preferences.
+    // The app must be terminated before removing its temporary files.
     // Also remove directories from earlier launches within the same test.
     for directory in temporaryDirectories {
       try? FileManager.default.removeItem(at: directory)

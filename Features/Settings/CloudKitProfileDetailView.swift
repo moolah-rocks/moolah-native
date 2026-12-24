@@ -22,9 +22,10 @@ struct CloudKitProfileDetailView: View {
   init(
     profile: Profile,
     taxOwnerRepository: (any TaxOwnerRepository)? = nil,
-    updateProfile: @escaping @MainActor ((inout Profile) -> Void) async throws -> Profile? = { _ in
-      nil
-    }
+    updateProfile:
+      @escaping @MainActor (@escaping (inout Profile) -> Void) async throws -> Profile? = { _ in
+        nil
+      }
   ) {
     self.profile = profile
     _label = State(initialValue: profile.label)

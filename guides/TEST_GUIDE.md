@@ -184,7 +184,7 @@ This convention is also documented in `CLAUDE.md` and the Capturing Test Output 
 
 ## 8. Targets and Tooling
 
-Use `TemporaryUserDefaults.make()` for any injected preferences suite. It uses a unique filesystem-backed suite within a temporary run directory. The CLI runners remove their directories after tests exit, and UI test teardown removes the launched app's directory. Tests must avoid creating named UUID suites in the developer's `Library/Preferences` or writing directly to the real Moolah defaults domains.
+Use `TemporaryUserDefaults.make()` for any injected preferences suite. It uses a unique filesystem-backed suite within a temporary run directory. Use `TemporaryTestStorage.directory` for fixture files and directories, including CSV staging. The CLI runners remove their run directories after tests exit, and UI test teardown removes the launched app's directory. Tests must avoid creating named UUID suites in the developer's `Library/Preferences`, writing directly to the real Moolah defaults domains, or placing fixture files in Application Support.
 
 | Target | Purpose | Backend |
 | --- | --- | --- |

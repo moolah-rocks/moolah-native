@@ -185,7 +185,7 @@ struct ProfileIndexInstrumentLifecycleTests {
         coingeckoId: "eee",
         binanceSymbol: nil))
 
-    harness.handler.deleteLocalData()
+    try harness.handler.deleteLocalData()
 
     let counts: [String: Int] = try await harness.queue.read { database in
       var values: [String: Int] = [:]

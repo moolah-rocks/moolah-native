@@ -10,7 +10,7 @@ struct ImportStoreTestsMoreSecondHalf {
   // MARK: - Fixtures + helpers
 
   private func tempStagingDirectory() -> URL {
-    FileManager.default.temporaryDirectory
+    TemporaryTestStorage.directory
       .appendingPathComponent("import-store-\(UUID().uuidString)", isDirectory: true)
   }
 
@@ -114,7 +114,9 @@ struct ImportStoreTestsMoreSecondHalf {
       backend, accountId: accountId, deleteAfterImport: true)
     let (store, dir) = try makeStore(backend: backend)
     defer { try? FileManager.default.removeItem(at: dir) }
-    let tmp = FileManager.default.temporaryDirectory
+    try FileManager.default.createDirectory(
+      at: TemporaryTestStorage.directory, withIntermediateDirectories: true)
+    let tmp = TemporaryTestStorage.directory
       .appendingPathComponent("deleteable-\(UUID().uuidString).csv")
     try Data(try cbaFixtureBytes()).write(to: tmp)
     _ = await store.ingest(

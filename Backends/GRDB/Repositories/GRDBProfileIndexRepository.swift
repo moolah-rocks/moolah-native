@@ -54,6 +54,10 @@ final class GRDBProfileIndexRepository {
     var onRecordDeleted: @Sendable (UUID) -> Void
   }
 
+  // MARK: - Cross-extension internals
+
+  /// Shared by the sync, maintenance and profile-cleanup extensions so
+  /// cleanup markers and profile rows commit in the same writer transaction.
   /// Internal (not `private`) so `ProfileIndexSyncHandler+NeedsPush` can
   /// open one `database.write` spanning the dirty check, the clean-row
   /// upsert, and the dirty-row system-fields write in `applyProfilesGuarded`
@@ -117,19 +121,25 @@ final class GRDBProfileIndexRepository {
   /// app-side path must not strip the CKRecord change tag, which is
   /// only ever written by the sync layer.
   func upsert(_ profile: Profile) async throws {
-    try await database.write { database in
+    _ = try await persist(profile, allowInsert: true)
+  }
+
+  /// An ordinary edit or format-version bump may not resurrect a profile
+  /// deleted by another device while the edit was pending.
+  func updateExisting(_ profile: Profile) async throws -> Bool {
+    try await persist(profile, allowInsert: false)
+  }
+
+  private func persist(_ profile: Profile, allowInsert: Bool) async throws -> Bool {
+    let changed = try await database.write { database in
       var row = ProfileRow(domain: profile)
       // Look up the existing row (if any) and inherit its cached
       // system-fields blob. `init(domain:)` always sets
       // `encodedSystemFields = nil`, so without this copy a domain-side
       // upsert would clear the change tag on every write.
-      if let existing =
-        try ProfileRow
-        .filter(ProfileRow.Columns.id == profile.id)
-        .fetchOne(database)
-      {
-        row.encodedSystemFields = existing.encodedSystemFields
-      }
+      let existing = try ProfileRow.fetchOne(database, key: profile.id)
+      guard allowInsert || existing != nil else { return false }
+      row.encodedSystemFields = existing?.encodedSystemFields
       try row.upsert(database)
       try markNeedsPushSync(id: profile.id, in: database)
       // Clear any stale deletion intent (D1-b, issue #1090): a re-created
@@ -139,13 +149,25 @@ final class GRDBProfileIndexRepository {
         zoneName: DeletionJournal.profileIndexZoneName,
         recordName: ProfileRow.recordName(for: profile.id),
         in: database)
+      try clearProfileCleanup(id: profile.id, in: database)
+      try DeletionJournal.clear(
+        zoneName: DeletionJournal.profileZoneDeletionZone,
+        recordName: profile.id.uuidString,
+        in: database)
+      try DeletionJournal.clear(
+        zoneName: DeletionJournal.profileLocalTombstoneZone,
+        recordName: profile.id.uuidString,
+        in: database)
+      return true
     }
+    guard changed else { return false }
     // Capture the closure under the lock, release, then invoke.
     // `OSAllocatedUnfairLock` is non-reentrant, so calling an arbitrary
     // client closure under the lock would deadlock if the closure ever
     // re-entered the repo (e.g. a future `attachSyncHooks` rotation).
     let notify = hooks.withLock { $0.onRecordChanged }
     notify(profile.id)
+    return true
   }
 
   /// Deletes a single profile by id. Returns `true` when a row was
@@ -154,9 +176,19 @@ final class GRDBProfileIndexRepository {
   /// Hook fires only when a row was actually deleted.
   @discardableResult
   func delete(id: UUID) async throws -> Bool {
+    try await deleteProfile(id: id, ensureIntent: false)
+  }
+
+  /// The user is deleting a profile the UI already knows about. Record
+  /// the explicit deletion even if another device removed its row first.
+  func deleteKnownProfile(id: UUID) async throws {
+    _ = try await deleteProfile(id: id, ensureIntent: true)
+  }
+
+  private func deleteProfile(id: UUID, ensureIntent: Bool) async throws -> Bool {
     let didDelete = try await database.write { database in
       let deleted = try ProfileRow.deleteOne(database, id: id)
-      if deleted {
+      if deleted || ensureIntent {
         // Durable deletion intent (issue #1090) written in the SAME
         // transaction as the row delete, so a crash before the post-commit
         // sync hook fires can't lose the intent → the profile's CloudKit
@@ -167,10 +199,23 @@ final class GRDBProfileIndexRepository {
           recordType: ProfileRow.recordType,
           at: Date(),
           in: database)
+        try recordProfileCleanup(id: id, in: database)
+        try DeletionJournal.record(
+          zoneName: DeletionJournal.profileZoneDeletionZone,
+          recordName: id.uuidString,
+          recordType: ProfileRow.recordType,
+          at: Date(),
+          in: database)
+        try DeletionJournal.record(
+          zoneName: DeletionJournal.profileLocalTombstoneZone,
+          recordName: id.uuidString,
+          recordType: ProfileRow.recordType,
+          at: Date(),
+          in: database)
       }
       return deleted
     }
-    if didDelete {
+    if didDelete || ensureIntent {
       // See `upsert` for the lock-then-invoke rationale.
       let notify = hooks.withLock { $0.onRecordDeleted }
       notify(id)
@@ -193,25 +238,8 @@ final class GRDBProfileIndexRepository {
   /// — required by the rollback contract in
   /// `guides/DATABASE_CODE_GUIDE.md`.
   func applyRemoteChangesSync(saved rows: [ProfileRow], deleted ids: [UUID]) throws {
-    try database.write { database in
-      for row in rows {
-        // `upsert` matches on the PK conflict (`id`). Because
-        // `recordName(for: id)` is total over `id`, the implied UNIQUE
-        // conflict on `record_name` is satisfied by the same row, so a
-        // single conflict target suffices.
-        try row.upsert(database)
-        // D1-b (issue #1090): a peer re-creating this profile clears our
-        // stale deletion intent too, so we don't re-delete a record the
-        // server now holds. Apply-path deletions below are NOT journaled —
-        // server-originated deletions are already propagated.
-        try DeletionJournal.clear(
-          zoneName: DeletionJournal.profileIndexZoneName,
-          recordName: row.recordName,
-          in: database)
-      }
-      for id in ids {
-        _ = try ProfileRow.deleteOne(database, id: id)
-      }
+    _ = try database.write { database in
+      try applyRemoteChangesSync(saved: rows, deleted: ids, in: database)
     }
   }
 
@@ -322,13 +350,6 @@ final class GRDBProfileIndexRepository {
       try ProfileRow
         .select(ProfileRow.Columns.id, as: UUID.self)
         .fetchAll(database)
-    }
-  }
-
-  /// Deletes every row in the table. Used on zone delete / sign-out.
-  func deleteAllSync() throws {
-    try database.write { database in
-      _ = try ProfileRow.deleteAll(database)
     }
   }
 

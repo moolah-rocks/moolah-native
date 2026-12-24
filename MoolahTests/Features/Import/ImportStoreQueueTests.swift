@@ -8,7 +8,7 @@ import Testing
 struct ImportStoreQueueTests {
   private func makeStore() throws -> (ImportStore, URL) {
     let (backend, _) = try TestBackend.create()
-    let directory = FileManager.default.temporaryDirectory
+    let directory = TemporaryTestStorage.directory
       .appendingPathComponent("import-store-queue-\(UUID().uuidString)", isDirectory: true)
     let staging = try ImportStagingStore(directory: directory)
     return (
@@ -116,7 +116,7 @@ struct ImportStoreQueueTests {
       wrapping: baseBackend.transactions)
     let backend = TransactionOverrideBackend(
       base: baseBackend, transactions: gatedTransactions)
-    let directory = FileManager.default.temporaryDirectory
+    let directory = TemporaryTestStorage.directory
       .appendingPathComponent("import-store-retry-\(UUID().uuidString)", isDirectory: true)
     let staging = try ImportStagingStore(directory: directory)
     let store = ImportStore(

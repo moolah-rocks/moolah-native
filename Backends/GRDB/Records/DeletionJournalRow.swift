@@ -85,6 +85,15 @@ enum DeletionJournal {
   /// after confirmation and a genuine new leg always receives a new UUID.
   static let profileDataLocalTombstoneZone = "@profile-data-local-tombstone"
 
+  /// Profile-index journal entries for local directory removal and an
+  /// explicit user's whole-zone deletion. Neither is sent as a record delete.
+  static let profileStorageCleanupZone = "@profile-storage-cleanup"
+  static let profileZoneDeletionZone = "@profile-zone-deletion"
+  /// The durable irreversible cleanup boundary blocks late data handlers
+  /// and stale index saves from reopening a deleted profile. Explicit local deletes also suppress stale index saves.
+  static let profileRemovedZone = "@profile-removed"
+  static let profileLocalTombstoneZone = "@profile-local-tombstone"
+
   /// Records a deletion intent inside the caller's active write transaction.
   /// MUST be called in the SAME `database.write` that deletes the local row,
   /// so a crash can never land the row-delete without the intent.
@@ -218,8 +227,8 @@ enum DeletionJournal {
       .fetchAll(database)
   }
 
-  /// Read only replayable entries for the zone. Local-only tombstones do not
-  /// need to be materialised on every sync-engine start.
+  /// Read a single journal marker class, including replayable intents and
+  /// local-only lifecycle markers.
   static func entries(in database: Database, zoneName: String) throws -> [DeletionJournalRow] {
     try DeletionJournalRow
       .filter(DeletionJournalRow.Columns.zoneName == zoneName)

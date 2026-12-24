@@ -68,7 +68,7 @@ extension ProfileIndexSyncHandler {
       // `modificationDate` is older-or-equal to the row's cached date, and
       // collapse same-batch duplicates to the newest version first.
       let applicable = try applicableCleanSaves(clean, in: database)
-      try repository.applyRemoteChangesSync(
+      let applied = try repository.applyRemoteChangesSync(
         saved: applicable, deleted: deletedProfileIds, in: database)
       let echoes = saved.compactMap { record -> (id: UUID, data: Data?)? in
         guard let uuid = record.recordID.uuid, dirty.contains(uuid),
@@ -79,7 +79,7 @@ extension ProfileIndexSyncHandler {
       if !echoes.isEmpty {
         try repository.setEncodedSystemFieldsBatchSync(echoes, in: database)
       }
-      return applicable
+      return applied
     }
   }
 

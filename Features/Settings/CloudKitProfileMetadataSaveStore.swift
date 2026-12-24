@@ -2,7 +2,7 @@ import Foundation
 
 @MainActor
 final class CloudKitProfileMetadataSaveStore {
-  typealias UpdateProfile = @MainActor ((inout Profile) -> Void) async throws -> Profile?
+  typealias UpdateProfile = @MainActor (@escaping (inout Profile) -> Void) async throws -> Profile?
 
   private let updateProfile: UpdateProfile
   private let onError: @MainActor (Error) -> Void

@@ -14,28 +14,23 @@ extension ProfileSession {
   /// work is gated on `coordinator != nil`; task cancellation runs
   /// unconditionally so nil-coordinator builds (preview / some tests) do
   /// not leak `setUpTask` etc. past teardown.
-  func cleanupSync(coordinator _: SyncCoordinator?) {
-    catalogRefreshTask?.cancel()
+  @discardableResult
+  func cleanupSync(coordinator _: SyncCoordinator?) -> Task<Void, Never> {
+    isClosed = true
+    let pending =
+      [catalogRefreshTask, pragmaOptimizeTask, periodicPragmaOptimizeTask].compactMap { $0 }
+      + cacheRefreshTasks + crossStoreUpdateTasks + (cryptoSyncStore?.cancelTimer() ?? [])
+    let setup = setUpTask
+    for task in pending { task.cancel() }
+    setup?.cancel()
     catalogRefreshTask = nil
-    for task in cacheRefreshTasks {
-      task.cancel()
-    }
     cacheRefreshTasks.removeAll()
-    cryptoSyncStore?.cancelTimer()
-    pragmaOptimizeTask?.cancel()
     pragmaOptimizeTask = nil
-    periodicPragmaOptimizeTask?.cancel()
     periodicPragmaOptimizeTask = nil
-    setUpTask?.cancel()
     setUpTask = nil
-
-    // Cancel any in-flight cross-store side-effect work
-    // (for example, RPC endpoint reloads). Tasks are
-    // append-only, so draining the array empties future iterations.
-    for task in crossStoreUpdateTasks {
-      task.cancel()
-    }
     crossStoreUpdateTasks.removeAll()
+    stopFolderWatch()
+    importStore.stopAcceptingImports()
 
     // Tear down reactive observation. MUST run AFTER any GRDB wipes so
     // the empty-state transition reaches subscribed views before the
@@ -51,6 +46,12 @@ extension ProfileSession {
     transactionStore.stopObserving()
     analysisStore.stopObserving()
     holdingsCostLedgerStore.stopObserving()
+    let importStore = importStore
+    return Task {
+      for task in pending { await task.value }
+      _ = await setup?.result
+      await importStore.drainImports()
+    }
   }
 
   // MARK: - Profile Update

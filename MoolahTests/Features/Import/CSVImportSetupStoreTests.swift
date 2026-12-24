@@ -8,7 +8,7 @@ import Testing
 struct CSVImportSetupStoreTests {
 
   private func tempDirectory() -> URL {
-    FileManager.default.temporaryDirectory
+    TemporaryTestStorage.directory
       .appendingPathComponent("setup-store-\(UUID().uuidString)")
   }
 

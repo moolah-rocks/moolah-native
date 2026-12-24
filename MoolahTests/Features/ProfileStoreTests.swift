@@ -327,44 +327,4 @@ struct ProfileStoreTests {
     #expect(onDisk.first?.label == "Original")
   }
 
-  @Test("removeProfile re-inserts profile when GRDB delete fails")
-  func removeProfileRollsBackOnFailure() async throws {
-    let manager = try ProfileContainerManager.forTesting()
-    let store = ProfileStore(defaults: makeDefaults(), containerManager: manager)
-
-    let first = Profile(label: "First")
-    let second = Profile(label: "Second")
-    store.addProfile(first)
-    store.addProfile(second)
-    await drainPendingMutations(store)
-
-    // Install a `BEFORE DELETE` trigger that always aborts so the
-    // delete throws. Distinct from the insert-side helper because
-    // upsert/delete travel different SQLite codepaths.
-    try await manager.profileIndexDatabase.write { database in
-      try database.execute(
-        sql: """
-          CREATE TRIGGER fail_profile_store_delete
-          BEFORE DELETE ON profile
-          BEGIN
-              SELECT RAISE(ABORT, 'forced delete failure for rollback test');
-          END;
-          """)
-    }
-
-    store.setActiveProfile(first.id)
-    let priorIDs = store.profiles.map(\.id)
-    store.removeProfile(first.id)
-    // Optimistic removal lands synchronously.
-    #expect(!store.profiles.contains { $0.id == first.id })
-    #expect(store.activeProfileID == second.id)
-
-    await drainPendingMutations(store)
-    // Rolled back: the profile is back at its original index, and the
-    // active id is restored.
-    #expect(store.profiles.map(\.id) == priorIDs)
-    #expect(store.activeProfileID == first.id)
-    let onDisk = try await manager.profileIndexRepository.fetchAll()
-    #expect(Set(onDisk.map(\.id)) == Set(priorIDs))
-  }
 }

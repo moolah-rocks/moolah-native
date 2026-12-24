@@ -158,6 +158,71 @@ struct ProfileIndexRollbackTests {
     #expect(surviving?.dataFormatVersion == 0)
   }
 
+  @Test
+  func explicitDeleteRollsBackRowAndPartialJournalOnIntentFailure() async throws {
+    let database = try ProfileIndexDatabase.openInMemory()
+    let repository = GRDBProfileIndexRepository(database: database)
+    let profile = Profile(label: "Keep")
+    try await repository.upsert(profile)
+    try await database.write { connection in
+      try connection.execute(
+        sql: """
+          CREATE TRIGGER fail_zone_intent BEFORE INSERT ON deletion_journal
+          WHEN NEW.zone_name = '@profile-zone-deletion'
+          BEGIN SELECT RAISE(ABORT, 'forced intent failure'); END;
+          """)
+    }
+    await #expect(throws: DatabaseError.self) {
+      try await repository.deleteKnownProfile(id: profile.id)
+    }
+    #expect(try await repository.fetchAll().map(\.id) == [profile.id])
+    #expect(try await database.read { try DeletionJournal.allEntries(in: $0) }.isEmpty)
+  }
+
+  @Test
+  func resetRestoresRowsAndPriorJournalWhenCleanupInsertFails() async throws {
+    let database = try ProfileIndexDatabase.openInMemory()
+    let repository = GRDBProfileIndexRepository(database: database)
+    let live = Profile(label: "Keep")
+    let deleted = Profile(label: "Deleted")
+    try await repository.upsert(live)
+    try await repository.upsert(deleted)
+    _ = try await repository.delete(id: deleted.id)
+    let prior = try await database.read { try DeletionJournal.allEntries(in: $0) }
+    try await database.write { connection in
+      try connection.execute(
+        sql: """
+          CREATE TRIGGER fail_cleanup_intent BEFORE INSERT ON deletion_journal
+          WHEN NEW.zone_name = '@profile-storage-cleanup'
+          BEGIN SELECT RAISE(ABORT, 'forced cleanup failure'); END;
+          """)
+    }
+    #expect(throws: DatabaseError.self) { try repository.deleteAllProfileIndexDataSync() }
+    #expect(try await repository.fetchAll().map(\.id) == [live.id])
+    #expect(try await database.read { try DeletionJournal.allEntries(in: $0) } == prior)
+  }
+
+  @Test
+  func restorationRollsBackRowAndJournalWhenIntentClearFails() async throws {
+    let database = try ProfileIndexDatabase.openInMemory()
+    let repository = GRDBProfileIndexRepository(database: database)
+    let profile = Profile(label: "Deleted")
+    try await repository.upsert(profile)
+    _ = try await repository.delete(id: profile.id)
+    let prior = try await database.read { try DeletionJournal.allEntries(in: $0) }
+    try await database.write { connection in
+      try connection.execute(
+        sql: """
+          CREATE TRIGGER fail_intent_clear BEFORE DELETE ON deletion_journal
+          WHEN OLD.zone_name = '@profile-zone-deletion'
+          BEGIN SELECT RAISE(ABORT, 'forced clear failure'); END;
+          """)
+    }
+    await #expect(throws: DatabaseError.self) { try await repository.upsert(profile) }
+    #expect(try await repository.fetchAll().isEmpty)
+    #expect(try await database.read { try DeletionJournal.allEntries(in: $0) } == prior)
+  }
+
   // MARK: - Helpers
 
   private func makeRow(id: UUID, label: String) -> ProfileRow {

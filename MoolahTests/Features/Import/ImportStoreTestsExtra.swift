@@ -10,7 +10,7 @@ struct ImportStoreTestsExtra {
   // MARK: - Fixtures + helpers
 
   private func tempStagingDirectory() -> URL {
-    FileManager.default.temporaryDirectory
+    TemporaryTestStorage.directory
       .appendingPathComponent("import-store-\(UUID().uuidString)", isDirectory: true)
   }
 

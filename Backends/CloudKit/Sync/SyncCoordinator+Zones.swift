@@ -98,6 +98,10 @@ extension SyncCoordinator {
 
     switch change.changeType {
     case .signIn:
+      if userDefaults.bool(forKey: Self.pendingProfileResetKey), !(await deleteAllLocalData()) {
+        pauseForIncompleteProfileReset()
+        return
+      }
       if isFirstLaunch {
         logger.info("Synthetic sign-in on first launch — skipping re-upload")
         isFirstLaunch = false
@@ -108,60 +112,85 @@ extension SyncCoordinator {
 
     case .signOut:
       logger.info("Account signed out — deleting all local data and sync state")
-      await deleteAllLocalData()
-      deleteStateSerialization()
-      clearAllBackfillScanFlags()
-      isFetchingChanges = false
+      guard await deleteAllLocalData() else {
+        pauseForIncompleteProfileReset()
+        return
+      }
 
     case .switchAccounts:
       logger.info("Account switched — full reset")
-      await deleteAllLocalData()
-      deleteStateSerialization()
-      clearAllBackfillScanFlags()
-      isFetchingChanges = false
+      guard await deleteAllLocalData() else {
+        pauseForIncompleteProfileReset()
+        return
+      }
 
     @unknown default:
       break
     }
   }
 
-  func deleteAllLocalData() async {
-    // Delete profile-index data
-    profileIndexHandler.deleteLocalData()
-    notifyIndexObservers()
+  @discardableResult
+  func deleteAllLocalData() async -> Bool {
+    userDefaults.set(true, forKey: Self.pendingProfileResetKey)
+    await containerManager.beginAccountReset()
+    await drainIndexAppliesForAccountReset()
+    // The index wipe journals each removed profile before deleting its row.
+    // Keep the reset gate until every local removal and state reset succeeds.
+    do {
+      try profileIndexHandler.deleteLocalData()
+      let removed = await containerManager.replayLocalProfileCleanup()
+      notifyIndexObservers()
+      guard removed else { return false }
+      try removeStateSerialization()
+      try await containerManager.profileIndexRepository.clearResetRemovalMarkers()
+      clearAllBackfillScanFlags()
+      isFetchingChanges = false
+      dataHandlers.removeAll()
+      cachedGRDBRepositories.removeAll()
+      userDefaults.removeObject(forKey: Self.pendingProfileResetKey)
+      containerManager.isResettingAccount = false
+      return true
+    } catch {
+      logger.error(
+        "Profile reset could not complete: \(error.localizedDescription, privacy: .public)")
+      return false
+    }
+  }
 
-    // Delete all profile data. Stores observe their repositories' GRDB
-    // `ValueObservation` streams directly, so the local wipe propagates
-    // without an explicit notification step.
-    for profileId in await containerManager.allProfileIds() {
-      let zoneID = CKRecordZone.ID(
-        zoneName: "profile-\(profileId.uuidString)",
-        ownerName: CKCurrentUserDefaultName)
-      if let handler = try? handlerForProfileZone(profileId: profileId, zoneID: zoneID) {
-        _ = handler.deleteLocalData()
+  /// A failed reset must not send/fetch with the old account's state. Retry
+  /// through the normal startup gate, which can also resume after relaunch.
+  func pauseForIncompleteProfileReset() {
+    stop()
+    applyICloudAvailability(.unavailable(reason: .temporarilyUnavailable))
+    guard isCloudKitAvailable else { return }
+    launchTask = Task { @MainActor [weak self] in
+      do {
+        try await Task.sleep(for: .seconds(30))
+        guard !Task.isCancelled else { return }
+        self?.start()
+      } catch is CancellationError {
+        // The coordinator was stopped.
+      } catch {
+        self?.logger.error(
+          "Profile reset retry interrupted: \(error.localizedDescription, privacy: .public)")
       }
     }
-    dataHandlers.removeAll()
-    // Release the per-profile GRDB bundle cache. Each entry retains
-    // a `DatabaseQueue` reference; sign-out / account-switch needs
-    // those rebuilt against the post-reset on-disk state.
-    cachedGRDBRepositories.removeAll()
   }
 
   // MARK: - Fetched Database Changes (Zone Deletions)
 
   func handleFetchedDatabaseChanges(
     _ changes: CKSyncEngine.Event.FetchedDatabaseChanges
-  ) {
+  ) async {
     for deletion in changes.deletions {
       let zoneType = Self.parseZone(deletion.zoneID)
 
       switch deletion.reason {
       case .deleted:
-        handleZoneDeleted(deletion.zoneID, zoneType: zoneType)
+        await handleZoneDeleted(deletion.zoneID, zoneType: zoneType)
 
       case .purged:
-        handleZonePurged(deletion.zoneID, zoneType: zoneType)
+        await handleZonePurged(deletion.zoneID, zoneType: zoneType)
 
       case .encryptedDataReset:
         handleEncryptedDataReset(deletion.zoneID, zoneType: zoneType)
@@ -172,12 +201,14 @@ extension SyncCoordinator {
     }
   }
 
-  func handleZoneDeleted(_ zoneID: CKRecordZone.ID, zoneType: ZoneType) {
+  func handleZoneDeleted(_ zoneID: CKRecordZone.ID, zoneType: ZoneType) async {
     switch zoneType {
     case .profileIndex:
       logger.warning("Profile-index zone was deleted remotely — removing local data")
-      profileIndexHandler.deleteLocalData()
-      notifyIndexObservers()
+      guard await deleteAllLocalData() else {
+        pauseForIncompleteProfileReset()
+        return
+      }
 
     case .profileData(let profileId):
       logger.warning("Profile zone deleted: \(profileId) — removing local data")
@@ -193,13 +224,15 @@ extension SyncCoordinator {
     }
   }
 
-  func handleZonePurged(_ zoneID: CKRecordZone.ID, zoneType: ZoneType) {
+  func handleZonePurged(_ zoneID: CKRecordZone.ID, zoneType: ZoneType) async {
     // Purge: delete data AND state file (forces full re-fetch of all zones)
     switch zoneType {
     case .profileIndex:
       logger.warning("Profile-index zone purged — deleting data and state")
-      profileIndexHandler.deleteLocalData()
-      notifyIndexObservers()
+      guard await deleteAllLocalData() else {
+        pauseForIncompleteProfileReset()
+        return
+      }
 
     case .profileData(let profileId):
       logger.warning("Profile zone purged: \(profileId) — deleting data")

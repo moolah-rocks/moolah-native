@@ -95,8 +95,8 @@ final class SyncCoordinator {
 
   // MARK: - State
 
-  let stateFileURL = URL.moolahScopedApplicationSupport
-    .appending(path: "Moolah-v2-sync.syncstate")
+  let stateFileURL: URL
+  static let pendingProfileResetKey = "com.moolah.sync.pendingProfileReset"
 
   let containerManager: ProfileContainerManager
   /// `nonisolated` because `ProfileIndexSyncHandler` is `Sendable` and the
@@ -215,6 +215,10 @@ final class SyncCoordinator {
 
   /// Whether the profile-index zone had changes during the current fetch session.
   var fetchSessionIndexChanged = false
+  var inFlightIndexApplies = 0
+  var indexApplyDrainWaiters: [CheckedContinuation<Void, Never>] = []
+  var profileDataApplyCounts: [UUID: Int] = [:]
+  var profileDataApplyDrainWaiters: [UUID: [CheckedContinuation<Void, Never>]] = [:]
 
   /// True once the `profile-index` zone has been fetched (even empty-handed)
   /// at least once since the last `start()`. `WelcomeView` uses this to
@@ -355,6 +359,14 @@ final class SyncCoordinator {
   ) {
     self.containerManager = containerManager
     self.userDefaults = userDefaults
+    let stateDirectory =
+      containerManager.inMemory
+      ? containerManager.importStagingRoot.deletingLastPathComponent().appending(
+        path: "\(containerManager.importStagingRoot.lastPathComponent)-sync-state",
+        directoryHint: .isDirectory)
+      : URL.moolahScopedApplicationSupport
+    self.stateFileURL = stateDirectory.appending(path: "Moolah-v2-sync.syncstate")
+    containerManager.isResettingAccount = userDefaults.bool(forKey: Self.pendingProfileResetKey)
     self.progress = SyncProgress(userDefaults: userDefaults)
     self.sharedInstrumentRegistry = sharedInstrumentRegistry
     self.sharedMarketData = sharedMarketData
@@ -373,22 +385,8 @@ final class SyncCoordinator {
     // SAFETY: wireProfileIndexHooks() must remain the last statement in init.
     // The closures it installs capture `[weak self]` and depend on every
     // stored property of SyncCoordinator being assigned.
+    wireProfileRemovalHooks()
     wireProfileIndexHooks()
-  }
-
-  /// Builds the `@Sendable` closure that the profile-index handler
-  /// fires after applying remote `InstrumentRecord` rows. Hops to
-  /// `@MainActor` to invoke `notifyExternalChange()` on the registry;
-  /// `nil` registry → no-op closure.
-  private static func makeInstrumentRemoteChangeFanOut(
-    registry: GRDBInstrumentRegistryRepository?
-  ) -> @Sendable () -> Void {
-    guard let registry else { return {} }
-    return { [weak registry] in
-      Task { @MainActor [weak registry] in
-        registry?.notifyExternalChange()
-      }
-    }
   }
 
 }

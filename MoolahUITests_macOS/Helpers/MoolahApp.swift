@@ -44,12 +44,12 @@ final class MoolahApp {
     let application = XCUIApplication()
     application.launchArguments = ["--ui-testing"]
     let inboxDirectory = temporaryDirectory.appending(path: "inbox", directoryHint: .isDirectory)
-    let preferencesDirectory = temporaryDirectory.appending(
-      path: "preferences", directoryHint: .isDirectory)
+    let storageDirectory = temporaryDirectory.appending(
+      path: "storage", directoryHint: .isDirectory)
     var launchEnv: [String: String] = [
       "UI_TESTING_SEED": seed.rawValue,
       UITestEnvironment.inboxDirectory: inboxDirectory.path,
-      UITestEnvironment.preferencesDirectory: preferencesDirectory.path,
+      UITestEnvironment.storageDirectory: storageDirectory.path,
     ]
     // Avoid writing to the system keychain in CI: seeds that need
     // `CryptoTokenStore.hasAlchemyApiKey == true` signal that via an env

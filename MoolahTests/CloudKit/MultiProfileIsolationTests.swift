@@ -47,7 +47,7 @@ struct MultiProfileIsolationTests {
     _ = try await backendA.categories.create(Moolah.Category(name: "A-Cat"))
     _ = try await backendB.categories.create(Moolah.Category(name: "B-Cat"))
 
-    manager.deleteStore(for: profileA)
+    await manager.deleteStore(for: profileA)
 
     let categoriesB = try await backendB.categories.fetchAll()
     #expect(categoriesB.count == 1)

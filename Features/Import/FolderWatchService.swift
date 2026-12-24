@@ -16,12 +16,15 @@
 
     private let importStore: ImportStore
     private let preferences: ImportPreferences
-    private let scanner: FolderScanService
+    private let scan: @MainActor () async -> Void
     private let fileManager: FileManager
     private let logger = Logger(
       subsystem: "com.moolah.app", category: "FolderWatchService")
 
+    private var startTask: Task<Void, Never>?
+    private var startGeneration = 0
     private var stream: FSEventStreamRef?
+    var isWatching: Bool { stream != nil }
     private var watchedURL: URL?
     private var didStartAccess: Bool = false
     /// Held across the stream's lifetime and deallocated in `stop()` so the
@@ -38,12 +41,12 @@
     init(
       importStore: ImportStore,
       preferences: ImportPreferences,
-      scanner: FolderScanService,
+      scan: @escaping @MainActor () async -> Void,
       fileManager: FileManager = .default
     ) {
       self.importStore = importStore
       self.preferences = preferences
-      self.scanner = scanner
+      self.scan = scan
       self.fileManager = fileManager
     }
 
@@ -51,9 +54,31 @@
     /// `FolderScanService`) so files added while the app was closed are
     /// picked up.
     func start() async {
-      guard stream == nil else { return }
-      await scanner.scanForNewFiles()
-      guard let resolved = preferences.resolveWatchedFolder() else { return }
+      guard importStore.acceptsImports, stream == nil else { return }
+      if let startTask {
+        await startTask.value
+        return
+      }
+      startGeneration &+= 1
+      let generation = startGeneration
+      let task = Task { @MainActor [weak self] in
+        guard let self else { return }
+        await self.startAfterScan(generation: generation)
+      }
+      startTask = task
+      await withTaskCancellationHandler {
+        await task.value
+      } onCancel: {
+        task.cancel()
+      }
+      if startGeneration == generation { startTask = nil }
+    }
+
+    private func startAfterScan(generation: Int) async {
+      await scan()
+      guard !Task.isCancelled, importStore.acceptsImports, startGeneration == generation,
+        let resolved = preferences.resolveWatchedFolder()
+      else { return }
       watchedURL = resolved.url
       didStartAccess = resolved.startedAccess
 
@@ -74,12 +99,17 @@
         context.deinitialize(count: 1)
         context.deallocate()
         logger.error("FSEventStreamCreate failed")
+        releaseWatchedFolder()
         return
       }
       stream = newStream
       contextPointer = context
       FSEventStreamSetDispatchQueue(newStream, .main)
-      FSEventStreamStart(newStream)
+      guard FSEventStreamStart(newStream) else {
+        logger.error("FSEventStreamStart failed")
+        stop()
+        return
+      }
       let folderPath = resolved.url.path
       logger.info("Watching \(folderPath, privacy: .public) via FSEvents")
     }
@@ -136,6 +166,9 @@
 
     /// Stop watching and release the security-scoped resource.
     func stop() {
+      startGeneration &+= 1
+      startTask?.cancel()
+      startTask = nil
       if let stream {
         FSEventStreamStop(stream)
         FSEventStreamInvalidate(stream)
@@ -151,12 +184,18 @@
       // after the watch has been torn down.
       for task in inFlightTasks.values { task.cancel() }
       inFlightTasks.removeAll()
+      releaseWatchedFolder()
+    }
+
+    private func releaseWatchedFolder() {
       if didStartAccess, let watchedURL {
         watchedURL.stopAccessingSecurityScopedResource()
       }
       watchedURL = nil
       didStartAccess = false
     }
+
+    isolated deinit { stop() }
 
     // MARK: - Event handling
 
@@ -191,12 +230,12 @@
     init(
       importStore: ImportStore,
       preferences: ImportPreferences,
-      scanner: FolderScanService,
+      scan: @escaping @MainActor () async -> Void,
       fileManager: FileManager = .default
     ) {
       _ = importStore
       _ = preferences
-      _ = scanner
+      _ = scan
       _ = fileManager
     }
 

@@ -70,14 +70,18 @@ struct ProfileContainerManagerTests {
     #expect(queue1 !== queue2)
   }
 
-  @Test("deleteStore is a no-op on an in-memory manager and evicts the cache")
+  @Test("deleteStore evicts the cache and blocks reopening until profile restoration")
   @MainActor
-  func testDeleteStoreInMemory() throws {
+  func testDeleteStoreInMemory() async throws {
     let manager = try ProfileContainerManager.forTesting()
     let profileId = UUID()
     let queue1 = try manager.database(for: profileId)
     // Should not throw and should evict the cache entry.
-    manager.deleteStore(for: profileId)
+    await manager.deleteStore(for: profileId)
+    #expect(throws: ProfileContainerManager.StoreError.self) {
+      try manager.database(for: profileId)
+    }
+    try await manager.profileIndexRepository.upsert(Profile(id: profileId, label: "Restored"))
     let queue2 = try manager.database(for: profileId)
     #expect(queue1 !== queue2)
   }

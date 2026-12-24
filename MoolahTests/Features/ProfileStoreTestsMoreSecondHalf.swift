@@ -29,7 +29,7 @@ struct ProfileStoreTestsMoreSecondHalf {
     let store = ProfileStore(defaults: defaults, containerManager: containerManager)
 
     var removedIDs: [UUID] = []
-    store.onProfileRemoved = { id in removedIDs.append(id) }
+    containerManager.didRemoveProfile = { id in removedIDs.append(id) }
 
     // Initial load with empty GRDB DB — should NOT trigger cleanup
     store.loadCloudProfiles(isInitialLoad: true)

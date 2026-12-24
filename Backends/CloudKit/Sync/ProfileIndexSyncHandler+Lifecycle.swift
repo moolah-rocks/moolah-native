@@ -74,12 +74,8 @@ extension ProfileIndexSyncHandler {
   /// leave price-cache rows that reference instruments now gone, or
   /// profiles whose instruments survived. Sign-out semantics demand
   /// "the DB is empty"; partial wipes are not safe.
-  func deleteLocalData() {
-    do {
-      try repository.deleteAllProfileIndexDataSync()
-      logger.info("Deleted all profile-index data")
-    } catch {
-      logger.error("Failed to delete profile-index data: \(error, privacy: .public)")
-    }
+  func deleteLocalData() throws {
+    try repository.deleteAllProfileIndexDataSync()
+    logger.info("Deleted all profile-index data")
   }
 }

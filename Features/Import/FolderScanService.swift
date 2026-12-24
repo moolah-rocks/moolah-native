@@ -38,7 +38,7 @@ final class FolderScanService {
   /// whose modification date is newer than the last-seen cursor. Updates
   /// the cursor at the end.
   func scanForNewFiles() async {
-    guard let resolved = preferences.resolveWatchedFolder() else { return }
+    guard !Task.isCancelled, let resolved = preferences.resolveWatchedFolder() else { return }
     defer {
       if resolved.startedAccess {
         resolved.url.stopAccessingSecurityScopedResource()
@@ -63,6 +63,7 @@ final class FolderScanService {
 
     var newestSeen = lastSeen
     for url in urls where url.pathExtension.lowercased() == "csv" {
+      guard !Task.isCancelled else { return }
       guard let candidate = importCandidate(at: url) else { continue }
       let modified = candidate.modified
       if modified <= lastSeen { continue }
@@ -76,7 +77,7 @@ final class FolderScanService {
       if modified > newestSeen { newestSeen = modified }
     }
 
-    if newestSeen > lastSeen {
+    if !Task.isCancelled, newestSeen > lastSeen {
       setLastSeenDate(newestSeen)
     }
   }

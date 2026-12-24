@@ -104,6 +104,14 @@ extension SyncCoordinator {
     let forceRecovery = self.isRecoveryForced
     let bloatThreshold = Self.bloatRecoveryByteThreshold
     startTask = Task { [weak self] in
+      if let self, self.userDefaults.bool(forKey: Self.pendingProfileResetKey) {
+        guard await self.deleteAllLocalData() else {
+          os_signpost(.end, log: Signposts.sync, name: "coordinatorStart", signpostID: signpostID)
+          self.pauseForIncompleteProfileReset()
+          return
+        }
+      }
+      guard !Task.isCancelled else { return }
       let prepared = await Self.prepareEngine(
         stateFileURL: stateURL,
         delegate: delegate,
@@ -213,6 +221,7 @@ extension SyncCoordinator {
     canonicalResolverObservationTask?.cancel()
     canonicalResolverObservationTask = nil
     cancelRefetchTasks()
+    containerManager.cancelCloudKitZoneDeletions()
     for (_, task) in zoneCreationTasks {
       task.cancel()
     }

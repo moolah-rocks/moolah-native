@@ -22,6 +22,9 @@ final class ProfileContainerManager {
   /// per-profile GRDB queue is in-memory (otherwise UI tests would
   /// write `data.sqlite` files to the host's Application Support).
   let inMemory: Bool
+  /// Stable for this manager's lifetime so reopening an in-memory profile
+  /// within the same test can still read its staged files.
+  let importStagingRoot: URL
   /// Per-profile GRDB queue cache. Required so `ProfileSession.init` and
   /// the import path see the same queue when the manager is in-memory
   /// (`ProfileDatabase.openInMemory()` returns a fresh queue every
@@ -29,6 +32,32 @@ final class ProfileContainerManager {
   /// regardless of whether the cache hits, but caching avoids a redundant
   /// migrator pass.
   private var databases: [UUID: DatabaseQueue] = [:]
+  var importStorageByProfile: [UUID: ProfileSession.ImportStorage] = [:]
+
+  struct ImportStoreReference {
+    weak var store: ImportStore?
+  }
+
+  var importStores: [UUID: [ImportStoreReference]] = [:]
+
+  struct ProfileStoreReference {
+    weak var store: ProfileStore?
+  }
+
+  var profileStores: [ProfileStoreReference] = []
+  var deletionTasks: [UUID: Task<Bool, Never>] = [:]
+  var sessionCleanupTasks: [UUID: [UUID: Task<Void, Never>]] = [:]
+  var zoneDeletionTasks: [UUID: Task<Void, Never>] = [:]
+  var isResettingAccount = false
+  var prepareProfileRemoval: ((UUID) -> Void)?
+  var prepareSyncProfileRemoval: (@MainActor (UUID) async -> Void)?
+  var didRemoveProfile: ((UUID) -> Void)?
+  let removeStorage: @Sendable (URL) throws -> Void
+
+  enum StoreError: Error {
+    case profileBeingDeleted
+    case accountResetInProgress
+  }
 
   /// Repository over the app-scoped `profile-index.sqlite`. Owned by the
   /// container manager because every consumer that needs a profile list
@@ -43,12 +72,22 @@ final class ProfileContainerManager {
 
   init(
     profileIndexDatabase: DatabaseQueue,
-    inMemory: Bool = false
+    inMemory: Bool = false,
+    importStagingRoot: URL? = nil,
+    removeStorage: @escaping @Sendable (URL) throws -> Void = {
+      try FileManager.default.removeItem(at: $0)
+    }
   ) {
     self.inMemory = inMemory
+    self.removeStorage = removeStorage
+    self.importStagingRoot =
+      importStagingRoot
+      ?? (inMemory
+        ? ProfileSession.makeTemporaryImportStagingRoot() : ProfileSession.importStagingRoot)
     self.profileIndexDatabase = profileIndexDatabase
     self.profileIndexRepository = GRDBProfileIndexRepository(
       database: profileIndexDatabase)
+    migrateLegacyImportPreferences()
   }
 
   /// Opens (and caches) the per-profile GRDB queue. In-memory managers
@@ -66,6 +105,7 @@ final class ProfileContainerManager {
   /// If this type is ever made non-isolated, this routine needs an
   /// explicit lock around the dictionary mutation.
   func database(for profileId: UUID) throws -> DatabaseQueue {
+    try requireAvailableProfile(profileId)
     if let existing = databases[profileId] {
       return existing
     }
@@ -81,25 +121,10 @@ final class ProfileContainerManager {
     return database
   }
 
-  private let logger = Logger(subsystem: "com.moolah.app", category: "ProfileContainerManager")
+  let logger = Logger(subsystem: "com.moolah.app", category: "ProfileContainerManager")
 
-  /// In-flight CloudKit zone-deletion tasks. Tracked so the manager can
-  /// cancel them on tear-down — `deleteCloudKitZone(for:)` runs a
-  /// fire-and-forget Task which would otherwise outlive the manager.
-  /// `private(set)` so tests can drain the list. Tasks self-evict on
-  /// completion to keep the array bounded across long sessions
-  /// (mirrors the `ProfileStore.trackMutation` pattern).
-  private(set) var cloudKitZoneDeletionTasks: [Task<Void, Never>] = []
-
-  deinit {
-    // Cancel every in-flight CloudKit zone-deletion Task so a manager
-    // tear-down doesn't leak background URL sessions. Swift 6 makes
-    // `deinit` `nonisolated`; the manager is `@MainActor`-isolated and
-    // only released from main-actor code in practice, so the
-    // assumption holds.
-    MainActor.assumeIsolated {
-      for task in cloudKitZoneDeletionTasks { task.cancel() }
-    }
+  isolated deinit {
+    for task in zoneDeletionTasks.values { task.cancel() }
   }
 
   /// Evicts the per-profile `DatabaseQueue` cache entry for a profile
@@ -112,72 +137,18 @@ final class ProfileContainerManager {
     databases.removeValue(forKey: profileId)
   }
 
-  func deleteStore(for profileId: UUID) {
+  /// Closing the writer is the final database lifetime barrier. GRDB waits
+  /// for admitted queue work and rejects subsequent accesses from retained
+  /// repository references. A busy close keeps the cached queue for retry.
+  func closeCachedStore(for profileId: UUID) async throws {
+    guard let database = databases[profileId] else { return }
+    try await Self.closeDatabase(database)
     evictCachedStore(for: profileId)
-
-    guard !inMemory else { return }
-
-    let fileManager = FileManager.default
-
-    // Delete the sync state file
-    let syncStateURL = URL.moolahScopedApplicationSupport
-      .appending(path: "Moolah-\(profileId.uuidString).syncstate")
-    removeIfPresent(syncStateURL, fileManager: fileManager, label: "sync state file")
-
-    // Delete the per-profile GRDB directory (data.sqlite + -wal/-shm
-    // sidecars). Removing the directory cleans up sidecars without
-    // enumerating each suffix.
-    let dbDirectory = ProfileSession.profileDatabaseDirectory(for: profileId)
-    removeIfPresent(dbDirectory, fileManager: fileManager, label: "GRDB profile directory")
-
-    // Delete the CloudKit zone for this profile
-    deleteCloudKitZone(for: profileId)
   }
 
-  /// Best-effort removal: a missing path is normal (e.g. WAL sidecar absent
-  /// for a clean-shutdown store), so swallow `NSFileNoSuchFileError` quietly
-  /// and log every other failure at `.warning`. Replaces a silent `try?`
-  /// per `CODE_GUIDE.md` §8.
-  private func removeIfPresent(_ url: URL, fileManager: FileManager, label: String) {
-    do {
-      try fileManager.removeItem(at: url)
-    } catch let error as NSError
-      where error.domain == NSCocoaErrorDomain
-      && error.code == NSFileNoSuchFileError
-    {
-      // Path was already absent — fine.
-    } catch {
-      logger.warning(
-        "Failed to delete \(label, privacy: .public) at \(url.path, privacy: .public): \(error.localizedDescription, privacy: .public)"
-      )
-    }
-  }
-
-  private func deleteCloudKitZone(for profileId: UUID) {
-    let zoneID = CKRecordZone.ID(
-      zoneName: "profile-\(profileId.uuidString)",
-      ownerName: CKCurrentUserDefaultName
-    )
-    let task = Task { [weak self] in
-      do {
-        try await CloudKitContainer.app.privateCloudDatabase.deleteRecordZone(withID: zoneID)
-        self?.logger.info(
-          "Deleted CloudKit zone for profile \(profileId, privacy: .public)")
-      } catch {
-        self?.logger.error(
-          "Failed to delete CloudKit zone for profile \(profileId, privacy: .public): \(error, privacy: .public)"
-        )
-      }
-    }
-    cloudKitZoneDeletionTasks.append(task)
-    // Self-evict on completion so the array doesn't grow unbounded
-    // across long-running sessions. The bookkeeping Task is intentionally
-    // untracked: capturing it would create infinite recursion through
-    // this same evict path.
-    Task { [weak self] in
-      _ = await task.value
-      self?.cloudKitZoneDeletionTasks.removeAll { $0 == task }
-    }
+  @concurrent
+  private static func closeDatabase(_ database: DatabaseQueue) async throws {
+    try database.close()
   }
 
   /// Returns all known profile IDs from the GRDB profile-index DB.

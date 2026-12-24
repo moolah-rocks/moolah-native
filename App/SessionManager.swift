@@ -92,7 +92,7 @@ final class SessionManager {
     if live.dataFormatVersion > DataFormatVersion.current {
       return makeIncompatible(for: live)
     }
-    let session = sessions[live.id] ?? makeSession(for: live)
+    guard let session = sessions[live.id] ?? makeSession(for: live) else { return .cancelled }
     let setUpSucceeded = await runSetUp(on: session)
     guard
       openIsCurrent(
@@ -127,6 +127,15 @@ final class SessionManager {
       cleanUpUnownedSession(profileID: profileID)
       return false
     }
+    do {
+      try containerManager.requireAvailableProfile(profileID)
+    } catch {
+      logger.debug(
+        "Profile storage is unavailable for \(profileID): \(error.localizedDescription, privacy: .public)"
+      )
+      cleanUpUnownedSession(profileID: profileID)
+      return false
+    }
     return windowOwner.map { windowSessionProfiles[$0] == profileID } ?? true
   }
 
@@ -154,7 +163,7 @@ final class SessionManager {
     return .incompatible(info)
   }
 
-  private func makeSession(for profile: Profile) -> ProfileSession {
+  private func makeSession(for profile: Profile) -> ProfileSession? {
     let session: ProfileSession
     do {
       session = try ProfileSession(
@@ -162,6 +171,8 @@ final class SessionManager {
         profile: profile,
         containerManager: containerManager,
         syncCoordinator: syncCoordinator)
+    } catch ProfileContainerManager.StoreError.profileBeingDeleted {
+      return nil
     } catch {
       fatalError("Failed to open profile database for \(profile.id): \(error)")
     }
@@ -197,8 +208,9 @@ final class SessionManager {
     do {
       var bumped = profile
       bumped.dataFormatVersion = DataFormatVersion.current
-      try await profileIndexRepository.upsert(bumped)
-      session.updateProfile(bumped)
+      if try await profileIndexRepository.updateExisting(bumped) {
+        session.updateProfile(bumped)
+      }
     } catch {
       logger.error(
         "session(for:) bump-on-write failed: \(error, privacy: .public) — will retry on next open"
@@ -222,7 +234,8 @@ final class SessionManager {
     windowSessionProfiles = windowSessionProfiles.filter { $0.value != profileID }
     incompatibleProfiles.removeValue(forKey: profileID)
     guard let session = sessions.removeValue(forKey: profileID) else { return }
-    session.cleanupSync(coordinator: syncCoordinator)
+    let cleanup = session.cleanupSync(coordinator: syncCoordinator)
+    containerManager.registerSessionCleanup(cleanup, for: profileID)
     syncCoordinator?.removeDataHandler(for: profileID)
   }
 

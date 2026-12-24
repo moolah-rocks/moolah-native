@@ -16,10 +16,12 @@ protocol ProfileIndexRepository: Sendable {
   /// the gate.
   func profile(forID id: UUID) async throws -> Profile?
 
-  /// Async upsert; used by `SessionManager` for the bump-on-write
-  /// (raising `dataFormatVersion` to `DataFormatVersion.current` after
-  /// a successful `setUp()`).
+  /// Explicit profile creation or restoration.
   func upsert(_ profile: Profile) async throws
+
+  /// Update an existing profile atomically. Returns false if a deletion
+  /// committed before the update, so ordinary edits cannot recreate it.
+  func updateExisting(_ profile: Profile) async throws -> Bool
 
   /// Async fetch-all; used by the mid-session observer to walk every
   /// profile and find any whose version exceeds the build's.

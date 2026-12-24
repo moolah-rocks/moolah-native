@@ -93,4 +93,36 @@ struct ProfileIndexPlanPinningTests {
     #expect(detail.contains("SEARCH deletion_journal USING PRIMARY KEY"))
     #expect(!detail.contains("SCAN deletion_journal"))
   }
+
+  @Test("Profile storage admission searches the journal composite primary key")
+  func profileStorageAdmissionUsesPrimaryKey() throws {
+    let detail = try PlanPinningTestHelpers.planDetail(
+      makeDatabase(),
+      query: "SELECT COUNT(*) FROM deletion_journal WHERE zone_name IN (?, ?) AND record_name = ?",
+      arguments: [
+        DeletionJournal.profileStorageCleanupZone, DeletionJournal.profileRemovedZone,
+        UUID().uuidString,
+      ])
+    #expect(detail.contains("SEARCH deletion_journal USING PRIMARY KEY"))
+    #expect(!detail.contains("SCAN deletion_journal"))
+  }
+
+  @Test("Stale profile save checks both journal branches using the composite primary key")
+  func staleProfileSaveUsesPrimaryKey() throws {
+    let id = UUID()
+    let detail = try PlanPinningTestHelpers.planDetail(
+      makeDatabase(),
+      query: """
+        SELECT COUNT(*) FROM deletion_journal
+        WHERE (zone_name IN (?, ?) AND record_name = ?)
+           OR (zone_name = ? AND record_name = ?)
+        """,
+      arguments: [
+        DeletionJournal.profileLocalTombstoneZone, DeletionJournal.profileRemovedZone,
+        id.uuidString, DeletionJournal.profileIndexZoneName, ProfileRow.recordName(for: id),
+      ])
+    #expect(detail.contains("SEARCH deletion_journal USING PRIMARY KEY"))
+    #expect(!detail.contains("SCAN deletion_journal"))
+  }
+
 }

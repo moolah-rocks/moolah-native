@@ -54,8 +54,8 @@
         <string>UIInterfaceOrientationLandscapeLeft</string>
         <string>UIInterfaceOrientationLandscapeRight</string>
     </array>
-    <key>MoolahIsolatedPreferences</key>
-    <string>$(MOOLAH_ISOLATED_PREFERENCES)</string>
+    <key>MoolahIsolatedTestStorage</key>
+    <string>$(MOOLAH_ISOLATED_TEST_STORAGE)</string>
     <key>MoolahCloudKitEnvironment</key>
     <string>$(CLOUDKIT_ENVIRONMENT)</string>
     <key>MoolahCloudKitContainer</key>

@@ -6,6 +6,7 @@ extension ImportStore {
   func enqueueImport(
     operation: @escaping @MainActor () async -> ImportSessionResult
   ) async -> ImportSessionResult {
+    guard acceptsImports, !Task.isCancelled else { return .cancelled }
     importQueueGeneration &+= 1
     let generation = importQueueGeneration
     let previous = importQueueTail
@@ -14,8 +15,10 @@ extension ImportStore {
       guard !Task.isCancelled else { return ImportSessionResult.cancelled }
       return await operation()
     }
+    importTasks[generation] = resultTask
     importQueueTail = Task { @MainActor [weak self] in
       _ = await resultTask.value
+      self?.importTasks.removeValue(forKey: generation)
       guard self?.importQueueGeneration == generation else { return }
       self?.importQueueTail = nil
     }
@@ -24,5 +27,16 @@ extension ImportStore {
     } onCancel: {
       resultTask.cancel()
     }
+  }
+  /// Close admission before cancelling queued or in-flight work. Admitted
+  /// operations that are completing an atomic import may finish before the
+  /// profile's storage is destroyed.
+  func stopAcceptingImports() {
+    acceptsImports = false
+    for task in importTasks.values { task.cancel() }
+  }
+
+  func drainImports() async {
+    await importQueueTail?.value
   }
 }

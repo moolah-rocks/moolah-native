@@ -195,17 +195,14 @@ extension SyncCoordinator {
   /// Test-only: runs the same bookkeeping as a CloudKit `.signOut` account event, so
   /// unit tests can verify backfill-flag cleanup without a real CKSyncEngine.
   func handleSignOutForTesting() async {
-    await deleteAllLocalData()
-    deleteStateSerialization()
-    clearAllBackfillScanFlags()
-    isFetchingChanges = false
+    _ = await deleteAllLocalData()
   }
 
   /// Test-only: runs the same bookkeeping as a `.deleted` zone deletion for the given
   /// zone, so unit tests can verify backfill-flag cleanup without dispatching a real
   /// sync event.
-  func handleZoneDeletedForTesting(zoneID: CKRecordZone.ID) {
-    handleZoneDeleted(zoneID, zoneType: Self.parseZone(zoneID))
+  func handleZoneDeletedForTesting(zoneID: CKRecordZone.ID) async {
+    await handleZoneDeleted(zoneID, zoneType: Self.parseZone(zoneID))
   }
 
   /// Test-only: runs the same bookkeeping as an `.encryptedDataReset` zone deletion,

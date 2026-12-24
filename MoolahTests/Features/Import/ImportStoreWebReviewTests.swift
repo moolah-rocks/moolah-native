@@ -11,7 +11,7 @@ struct ImportStoreWebReviewTests {
   // MARK: - Fixtures
 
   private func tempStagingDirectory() -> URL {
-    FileManager.default.temporaryDirectory
+    TemporaryTestStorage.directory
       .appendingPathComponent("import-store-web-\(UUID().uuidString)", isDirectory: true)
   }
 

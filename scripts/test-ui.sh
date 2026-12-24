@@ -67,8 +67,8 @@ mkdir -p "$DERIVED_DATA_PATH"
 LOG_FILE="$(mktemp)"
 # The app under test cannot access the UI runner's sandbox container. Use a
 # run-owned shared directory and clean it even if XCTest teardown is skipped.
-preferences_dir="$(mktemp -d /private/tmp/moolah-ui-test-preferences.XXXXXX)"
-export TEST_RUNNER_MOOLAH_TEST_PREFERENCES_DIR="$preferences_dir"
+test_storage_dir="$(mktemp -d /private/tmp/moolah-ui-test-storage.XXXXXX)"
+export TEST_RUNNER_MOOLAH_TEST_STORAGE_DIR="$test_storage_dir"
 
 # Button and pop-up controls only participate in the macOS Tab loop when
 # Keyboard Navigation (Full Keyboard Access) is enabled. CI runners use the
@@ -83,7 +83,7 @@ fi
 
 cleanup() {
     rm -f "$LOG_FILE"
-    rm -rf -- "$preferences_dir"
+    rm -rf -- "$test_storage_dir"
     if [ "$KEYBOARD_UI_MODE_WAS_SET" = true ]; then
         defaults write -g AppleKeyboardUIMode -int "$KEYBOARD_UI_MODE_VALUE"
     else

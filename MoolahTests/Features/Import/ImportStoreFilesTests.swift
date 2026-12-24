@@ -8,7 +8,7 @@ import Testing
 struct ImportStoreFilesTests {
   private func makeStore() throws -> (ImportStore, URL) {
     let (backend, _) = try TestBackend.create()
-    let directory = FileManager.default.temporaryDirectory
+    let directory = TemporaryTestStorage.directory
       .appendingPathComponent("import-store-files-\(UUID().uuidString)", isDirectory: true)
     let staging = try ImportStagingStore(directory: directory)
     return (
@@ -43,6 +43,7 @@ struct ImportStoreFilesTests {
   func ingestsSupportedFile() async throws {
     let (store, directory) = try makeStore()
     defer { try? FileManager.default.removeItem(at: directory) }
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let fileURL = directory.appendingPathComponent("statement.csv")
     let bytes = Data("date,description,debit,credit,balance\n1/1/2026,Coffee,5,,95".utf8)
     try bytes.write(to: fileURL)

@@ -82,7 +82,7 @@ struct ProfileStoreTestsMore {
 
   // MARK: - Remote deletion cleanup
 
-  @Test("loadCloudProfiles calls onProfileRemoved for remotely-deleted profiles")
+  @Test("loadCloudProfiles calls the confirmed removal hook for remotely-deleted profiles")
   func remoteDeleteCallsOnProfileRemoved() async throws {
     let defaults = makeDefaults()
     let containerManager = try ProfileContainerManager.forTesting()
@@ -96,7 +96,7 @@ struct ProfileStoreTestsMore {
 
     // Track which profiles the callback reports as removed
     var removedIDs: [UUID] = []
-    store.onProfileRemoved = { id in removedIDs.append(id) }
+    containerManager.didRemoveProfile = { id in removedIDs.append(id) }
 
     // Delete the cloud profile from GRDB (simulates remote deletion)
     _ = try await containerManager.profileIndexRepository.delete(id: cloudProfile.id)
@@ -131,8 +131,85 @@ struct ProfileStoreTestsMore {
     // the store's cleanup path. Reopening yields a fresh in-memory queue
     // (`ProfileDatabase.openInMemory()` returns a new instance every
     // time the cache is empty), so the identity differs.
+    #expect(throws: ProfileContainerManager.StoreError.self) {
+      try containerManager.database(for: cloudProfile.id)
+    }
+    try await containerManager.profileIndexRepository.upsert(cloudProfile)
     let reopenedQueue = try containerManager.database(for: cloudProfile.id)
     #expect(firstQueue !== reopenedQueue)
+  }
+
+  @Test
+  func reloadDuringOptimisticAddPreservesNewProfileAndStaging() async throws {
+    let manager = try ProfileContainerManager.forTesting()
+    let store = ProfileStore(defaults: makeDefaults(), containerManager: manager)
+    await drainPendingMutations(store)
+    let profile = makeProfile(label: "New profile")
+    store.loadCloudProfiles()
+    store.addProfile(profile)
+    store.loadCloudProfiles()
+    let session = try ProfileSession(
+      resources: .disconnected, profile: profile, containerManager: manager)
+    let id = UUID()
+    let failed = FailedImportFile(
+      id: id, originalFilename: "new.csv",
+      stagingPath: await session.importStore.staging.stagingPath(for: id),
+      error: "test", parsedAt: Date())
+    let bytes = Data("pending".utf8)
+    try await session.importStore.staging.stageFailed(failed, data: bytes)
+    await drainPendingMutations(store)
+    #expect(store.profiles.map(\.id) == [profile.id])
+    #expect(try await session.importStore.staging.data(forFailedId: id) == bytes)
+  }
+
+  @Test
+  func reinsertDuringRemoteDeletionDrainKeepsStagedData() async throws {
+    let manager = try ProfileContainerManager.forTesting()
+    let store = ProfileStore(defaults: makeDefaults(), containerManager: manager)
+    let profile = makeProfile(label: "Cloud profile")
+    try await store.addProfilePersisting(profile)
+    await drainPendingMutations(store)
+    let session = try ProfileSession(
+      resources: .disconnected, profile: profile, containerManager: manager)
+    let id = UUID()
+    let failed = FailedImportFile(
+      id: id, originalFilename: "pending.csv",
+      stagingPath: await session.importStore.staging.stagingPath(for: id),
+      error: "test", parsedAt: Date())
+    let bytes = Data("pending".utf8)
+    try await session.importStore.staging.stageFailed(failed, data: bytes)
+    let started = AsyncGate()
+    let gate = AsyncGate()
+    let importTask = Task {
+      await session.importStore.enqueueImport {
+        await started.open()
+        await gate.wait()
+        return .cancelled
+      }
+    }
+    await started.wait()
+    var removed: [UUID] = []
+    manager.didRemoveProfile = { removed.append($0) }
+    let repository = manager.profileIndexRepository
+    try await Task.detached {
+      try repository.applyRemoteChangesSync(saved: [], deleted: [profile.id])
+    }.value
+    store.loadCloudProfiles()
+    await expectEventually("remote deletion to close import admission") {
+      !session.importStore.acceptsImports
+    }
+    try await Task.detached {
+      try repository.applyRemoteChangesSync(saved: [ProfileRow(domain: profile)], deleted: [])
+    }.value
+    store.loadCloudProfiles()
+    await gate.open()
+    _ = await importTask.value
+    await drainPendingMutations(store)
+    let reopened = try ProfileSession(
+      resources: .disconnected, profile: profile, containerManager: manager)
+    #expect(store.profiles.map(\.id) == [profile.id])
+    #expect(removed.isEmpty)
+    #expect(try await reopened.importStore.staging.data(forFailedId: id) == bytes)
   }
 
 }
