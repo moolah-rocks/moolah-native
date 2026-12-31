@@ -56,6 +56,23 @@ extension WalletSyncError.Kind: Hashable {}
 // `.missingApiKey` / etc. site compiling unchanged, producing an
 // unattributed error that a leaf boundary later stamps.
 extension WalletSyncError {
+  /// Blockscout's structured status 2 means its internal transaction
+  /// index is incomplete for the requested block range.
+  var isBlockscoutIndexingPending: Bool {
+    guard provider == nil || provider == .blockExplorer,
+      case .providerError("blockscout.internalTransactions", 2, _) = kind
+    else { return false }
+    return true
+  }
+
+  static var blockscoutIndexingPending: WalletSyncError {
+    .providerError(
+      stage: "blockscout.internalTransactions",
+      code: 2,
+      message: "Blockscout is still indexing transactions. Sync will resume when they are ready."
+    ).attributed(to: .blockExplorer)
+  }
+
   static var missingApiKey: WalletSyncError {
     WalletSyncError(provider: nil, kind: .missingApiKey)
   }

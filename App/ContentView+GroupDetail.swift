@@ -46,10 +46,11 @@ extension ContentView {
     let members = accountStore.accounts.ordered.filter { $0.groupId == groupId }
     var result: [UUID: AccountSyncStatus] = [:]
     for member in members {
+      let error = syncStore.statePerAccount[member.id]?.lastError
       result[member.id] = AccountSyncStatus(
         accountId: member.id,
         isInProgress: syncStore.inProgressAccountIds.contains(member.id),
-        hasError: syncStore.statePerAccount[member.id]?.lastError != nil)
+        hasError: error.map { !$0.isBlockscoutIndexingPending } ?? false)
     }
     return result
   }

@@ -13,6 +13,7 @@ import OSLog
 struct WalletSyncBuildResult: Sendable, Hashable {
   let candidates: [BuiltTransaction]
   let headBlockNumber: UInt64
+  var isIndexingPending = false
 }
 
 /// The Blockscout native + internal + wrap/unwrap set for an account,
@@ -23,6 +24,8 @@ struct WalletSyncBuildResult: Sendable, Hashable {
 /// it's a hash→receipt lookup cache consumed only for a window's own
 /// transfers/signed txs, so an out-of-window entry simply goes unused.
 struct WalletSyncNativeContext: Sendable {
+  let throughBlock: UInt64
+  let isIndexingPending: Bool
   let nativeRows: [AlchemyTransfer]
   let signedGasTxs: [SignedGasTx]
   let prefetchedReceipts: [String: AlchemyTransactionReceipt]
@@ -145,27 +148,40 @@ struct WalletSyncEngine: Sendable {
     let head = try await boundedHead(chain: chain, chainSafeHead: chainSafeHead)
     try Task.checkCancellation()
     guard fromBlock <= head, priorBlock <= head else {
-      return WalletSyncBuildResult(candidates: [], headBlockNumber: priorBlock)
+      let pending = try await isWaitingForIndexing(accountId: account.id)
+      try Task.checkCancellation()
+      return WalletSyncBuildResult(
+        candidates: [], headBlockNumber: priorBlock, isIndexingPending: pending)
     }
 
-    try Task.checkCancellation()
     let context = try await fetchNativeContext(
-      account: account,
       chain: chain,
       walletAddress: walletAddress,
       fromBlock: fromBlock,
       toBlock: head)
     try Task.checkCancellation()
+    guard let context, context.throughBlock >= priorBlock else {
+      return WalletSyncBuildResult(
+        candidates: [], headBlockNumber: priorBlock, isIndexingPending: true)
+    }
     let built = try await fetchAndBuildCandidates(
       account: account,
       chain: chain,
       walletAddress: walletAddress,
       fromBlock: fromBlock,
-      toBlock: head,
+      toBlock: context.throughBlock,
       nativeRows: context.nativeRows,
       signedGasTxs: context.signedGasTxs,
       prefetchedReceipts: context.prefetchedReceipts)
-    return WalletSyncBuildResult(candidates: built, headBlockNumber: head)
+    return WalletSyncBuildResult(
+      candidates: built,
+      headBlockNumber: context.throughBlock,
+      isIndexingPending: context.isIndexingPending)
+  }
+
+  func isWaitingForIndexing(accountId: UUID) async throws -> Bool {
+    try await walletSyncState.load(accountId: accountId)?.lastError?.isBlockscoutIndexingPending
+      == true
   }
 
   /// Cap the chain's safe head at the explorer's indexed history. Keep
@@ -198,32 +214,27 @@ struct WalletSyncEngine: Sendable {
 
   // MARK: - Windowed build primitives
 
-  /// Fetches the Blockscout native + internal transfer set for
-  /// `[fromBlock, head]` and runs wrap/unwrap synthesis over it, without
-  /// touching Alchemy's ERC-20 endpoint or the candidate builder. A
-  /// windowed sync runner fetches this once per account and reuses it
-  /// across every block window (`nativeRows` and `signedGasTxs` are each
-  /// partitioned per window by the caller; `prefetchedReceipts` is a
-  /// hash-keyed cache used whole).
+  /// Fetches native and internal ETH through Blockscout's complete indexed
+  /// prefix, then synthesizes wrap/unwrap events. Nil means even the first
+  /// requested block is pending. The caller uses throughBlock to bound the
+  /// ERC-20 scan and checkpoint.
   func fetchNativeContext(
-    account: Account, chain: ChainConfig, walletAddress: String, fromBlock: UInt64, toBlock: UInt64
-  ) async throws -> WalletSyncNativeContext {
-    // Native + internal ETH from Blockscout (authoritative tx index;
-    // sees approve()/failed/zero-movement #919 and OP-stack internal
-    // transfers #918). A failure here is a sync error for this
-    // account — it propagates to CryptoSyncStore's persistError.
+    chain: ChainConfig, walletAddress: String, fromBlock: UInt64, toBlock: UInt64
+  ) async throws -> WalletSyncNativeContext? {
+    guard
+      let indexed = try await blockExplorer.indexedInternalTransactions(
+        chain: chain, walletAddress: walletAddress, fromBlock: fromBlock, toBlock: toBlock)
+    else { return nil }
+    try Task.checkCancellation()
     let adapted = try await fetchBlockscout(
-      chain: chain, walletAddress: walletAddress, fromBlock: fromBlock, toBlock: toBlock)
-
-    // Wrap/unwrap synthesis: recovers the WETH leg a native-only view of
-    // an ETH↔WETH movement omits (invisible to both Alchemy's transfer
-    // API and the mint/burn guard). Runs off the Blockscout native set
-    // fetched above.
+      chain: chain, walletAddress: walletAddress, fromBlock: fromBlock, indexed: indexed)
     try Task.checkCancellation()
     let wrapUnwrap = try await wrapUnwrapDetector.detect(
       nativeTransfers: adapted.transfers, chain: chain, walletAddress: walletAddress)
 
     return WalletSyncNativeContext(
+      throughBlock: indexed.throughBlock,
+      isIndexingPending: indexed.throughBlock < toBlock,
       nativeRows: adapted.transfers + wrapUnwrap.rows,
       signedGasTxs: adapted.signedGasTxs,
       prefetchedReceipts: wrapUnwrap.receipts)
@@ -234,12 +245,8 @@ struct WalletSyncEngine: Sendable {
   /// window, then run through `TransferEventBuilder` exactly as `build`
   /// does today.
   ///
-  /// `headForRecord` is the block the apply pass will checkpoint to —
-  /// the window's end, chosen by the runner up front. Unlike `build`'s
-  /// single-shot watermark, it is returned verbatim rather than derived
-  /// from the observed transfers, so a window with no activity still
-  /// advances the checkpoint deterministically to the block the window
-  /// actually scanned through.
+  /// `headForRecord` is the verified window-end checkpoint, preserving a
+  /// higher prior checkpoint during overlap rescans, even for empty windows.
   ///
   /// `from`/`to` are collapsed into a single `window` parameter (rather
   /// than two `UInt64`s) so this stays at 5 non-defaulted parameters —
@@ -345,32 +352,26 @@ struct WalletSyncEngine: Sendable {
     return max(localState?.lastSyncedBlockNumber ?? 0, syncedBlock)
   }
 
-  /// The block a scan should start from for `account`: the reorg-window-
-  /// adjusted prior checkpoint, clamped up to `chain.earliestScannableBlock`
-  /// — routed through `startBlock`, exactly like `build`'s inline
-  /// derivation, so the windowed sync runner (which has no watermark
-  /// fallback of its own) shares one single-sourced rule with `build`.
+  /// The scan start, computed with the shared reorg overlap and chain floor.
   func resolveFromBlock(for account: Account, chain: ChainConfig) async throws -> UInt64 {
     Self.startBlock(priorBlock: try await resolvePriorBlock(for: account), chain: chain)
   }
 
-  /// Fetches native and internal transfers from Blockscout and returns the
-  /// adapted result ready for merging with the Alchemy ERC-20 set.
+  /// Fetch native transactions over the same verified internal range.
   private func fetchBlockscout(
     chain: ChainConfig,
     walletAddress: String,
     fromBlock: UInt64,
-    toBlock: UInt64
+    indexed: BlockscoutIndexedInternalTransactions
   ) async throws -> BlockscoutAdaptResult {
-    async let native = blockExplorer.nativeTransactions(
-      chain: chain, walletAddress: walletAddress, fromBlock: fromBlock, toBlock: toBlock)
-    async let internalTxs = blockExplorer.internalTransactions(
+    let toBlock = indexed.throughBlock
+    let native = try await blockExplorer.nativeTransactions(
       chain: chain, walletAddress: walletAddress, fromBlock: fromBlock, toBlock: toBlock)
     return BlockscoutTransferAdapter.adapt(
-      nativeTxs: try await native.filter {
+      nativeTxs: native.filter {
         $0.blockNumber >= 0 && (fromBlock...toBlock).contains(UInt64($0.blockNumber))
       },
-      internalTxs: try await internalTxs.filter {
+      internalTxs: indexed.transactions.filter {
         $0.blockNumber >= 0 && (fromBlock...toBlock).contains(UInt64($0.blockNumber))
       },
       walletAddress: walletAddress.lowercased())

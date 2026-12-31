@@ -20,6 +20,13 @@ extension BlockscoutRPCPage {
   init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     status = try container.decode(String.self, forKey: .status)
+    // Pending status is authoritative regardless of the provider's message
+    // or partial result shape.
+    if status == "2" {
+      message = ""
+      result = []
+      return
+    }
     message = try container.decode(String.self, forKey: .message)
     if status == "1" || (status == "0" && Self.emptyMessages.contains(message)) {
       result = try container.decode([BlockscoutRPCRow].self, forKey: .result)

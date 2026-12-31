@@ -30,6 +30,7 @@ final class RecordingBlockExplorerClientStub: BlockExplorerClient, @unchecked Se
   private var native: NativeResponse = .txs([])
   private var indexedBlock: UInt64 = 200_000_001
   private var internalTx: InternalResponse = .txs([])
+  private var pendingInternalBlock: UInt64?
   private var nativeCalls: [BlockExplorerCall] = []
   private var internalCalls: [BlockExplorerCall] = []
 
@@ -43,6 +44,10 @@ final class RecordingBlockExplorerClientStub: BlockExplorerClient, @unchecked Se
 
   func setNative(_ response: NativeResponse) { lock.withLock { self.native = response } }
   func setInternal(_ response: InternalResponse) { lock.withLock { self.internalTx = response } }
+
+  func setPendingInternalBlock(_ block: UInt64?) {
+    lock.withLock { pendingInternalBlock = block }
+  }
 
   var recordedNativeCalls: [BlockExplorerCall] {
     lock.withLock { nativeCalls }
@@ -78,10 +83,18 @@ final class RecordingBlockExplorerClientStub: BlockExplorerClient, @unchecked Se
           chainId: chain.chainId,
           walletAddress: walletAddress,
           fromBlock: fromBlock, toBlock: toBlock))
+      if let block = pendingInternalBlock, (fromBlock...toBlock).contains(block) {
+        return .failure(
+          WalletSyncError.providerError(
+            stage: "blockscout.internalTransactions", code: 2, message: "changed provider wording"))
+      }
       return internalTx
     }
     switch response {
-    case .txs(let txs): return txs
+    case .txs(let txs):
+      return txs.filter {
+        $0.blockNumber >= 0 && (fromBlock...toBlock).contains(UInt64($0.blockNumber))
+      }
     case .failure(let error): throw error
     }
   }

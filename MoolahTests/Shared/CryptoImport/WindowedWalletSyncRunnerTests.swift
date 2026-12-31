@@ -65,26 +65,90 @@ struct WindowedWalletSyncRunnerTests {
   }
 
   @Test
-  func pendingInternalIndexDoesNotCheckpoint() async throws {
+  func pendingFirstBlockDoesNotAdvanceCheckpoint() async throws {
     let blockExplorer = RecordingBlockExplorerClientStub()
-    blockExplorer.setInternal(
-      .failure(
-        WalletSyncError.providerError(
-          stage: "blockscout.internalTransactions", code: 2, message: "Indexing")))
+    blockExplorer.setPendingInternalBlock(1)
     let setup = try WindowedRunnerFixture.make(head: 150, blockExplorer: blockExplorer)
     let account = setup.seedAccount()
 
-    await #expect(throws: WalletSyncError.self) {
-      try await setup.runner.run(account: account, chain: .ethereum, progress: { _ in })
-    }
+    let result = try await setup.runner.run(
+      account: account, chain: .ethereum, progress: { _ in })
 
+    #expect(result.windowError == nil)
+    #expect(result.genuinelyNew.isEmpty)
     #expect(setup.chain.recordedFromBlocks.isEmpty)
+    #expect(blockExplorer.recordedNativeCalls.isEmpty)
     let state = try await setup.backend.walletSyncState.load(accountId: account.id)
-    #expect(state == nil)
+    #expect(state?.lastSyncedBlockNumber == 0)
+    #expect(state?.lastSyncedAt == .distantPast)
+    #expect(state?.lastError?.isBlockscoutIndexingPending == true)
     let checkpoint = try await setup.backend.walletSyncCheckpoints.load(accountId: account.id)
-    #expect(checkpoint == nil)
+    #expect(checkpoint?.lastSyncedBlockNumber == 0)
   }
 
+  @Test
+  func windowedSyncCheckpointsIndexedPrefixAndResumesWhenIndexed() async throws {
+    let blockExplorer = RecordingBlockExplorerClientStub()
+    blockExplorer.setPendingInternalBlock(140)
+    let setup = try WindowedRunnerFixture.make(
+      head: 200, segmentBlockWindow: 100, blockExplorer: blockExplorer)
+    let account = setup.seedAccount()
+    blockExplorer.setInternal(
+      .txs([
+        BlockscoutInternalTx(
+          transactionHash: "0xbefore", blockNumber: 120, timestamp: "2024-09-12T12:00:00Z",
+          from: .init(hash: Self.counterparty), to: .init(hash: Self.wallet),
+          value: "1000000000000000000", index: 1, success: true),
+        BlockscoutInternalTx(
+          transactionHash: "0xafter", blockNumber: 180, timestamp: "2024-09-12T12:00:00Z",
+          from: .init(hash: Self.counterparty), to: .init(hash: Self.wallet),
+          value: "1000000000000000000", index: 1, success: true),
+      ]))
+    let first = try await setup.runner.run(
+      account: account, chain: .ethereum, progress: { _ in })
+
+    #expect(first.windowError == nil)
+    #expect(first.genuinelyNew.flatMap { $0.legs.map(\.externalId) } == ["0xbefore:internal:1"])
+    #expect(blockExplorer.recordedNativeCalls.first?.toBlock == 139)
+    #expect(setup.chain.recordedToBlocks == [100, 139])
+    let checkpoint = try await setup.backend.walletSyncCheckpoints.load(accountId: account.id)
+    #expect(checkpoint?.lastSyncedBlockNumber == 139)
+
+    // A temporary regression in the explorer head cannot clear the marker.
+    blockExplorer.setIndexedHead(130)
+    _ = try await setup.runner.run(account: account, chain: .ethereum, progress: { _ in })
+    let laggingState = try await setup.backend.walletSyncState.load(accountId: account.id)
+    #expect(laggingState?.lastSyncedBlockNumber == 139)
+    #expect(laggingState?.lastError?.isBlockscoutIndexingPending == true)
+    #expect(laggingState?.lastSyncedAt == .distantPast)
+    blockExplorer.setIndexedHead(201)
+
+    // With the same gap, no progress beyond the existing checkpoint.
+    let pending = try await setup.runner.run(account: account, chain: .ethereum, progress: { _ in })
+    #expect(pending.genuinelyNew.isEmpty)
+    let pendingState = try await setup.backend.walletSyncState.load(accountId: account.id)
+    #expect(pendingState?.lastError?.isBlockscoutIndexingPending == true)
+    let unchanged = try await setup.backend.walletSyncCheckpoints.load(accountId: account.id)
+    #expect(unchanged?.lastSyncedBlockNumber == 139)
+
+    blockExplorer.setPendingInternalBlock(nil)
+    let resumed = try await setup.runner.run(
+      account: account, chain: .ethereum, progress: { _ in })
+    #expect(resumed.windowError == nil)
+    #expect(resumed.genuinelyNew.flatMap { $0.legs.map(\.externalId) } == ["0xafter:internal:1"])
+    #expect(setup.chain.recordedFromBlocks.last == 107)  // 139 - 32 block overlap.
+    #expect(setup.chain.recordedToBlocks.last == 200)
+    let finalCheckpoint = try await setup.backend.walletSyncCheckpoints.load(accountId: account.id)
+    let state = try await setup.backend.walletSyncState.load(accountId: account.id)
+    #expect(finalCheckpoint?.lastSyncedBlockNumber == 200)
+    #expect(state?.lastSyncedBlockNumber == 200)
+    #expect(state?.lastSyncedAt == WindowedRunnerFixture.pinnedNow)
+    #expect(state?.lastError == nil)
+  }
+
+}
+
+extension WindowedWalletSyncRunnerTests {
   // MARK: - Per-window checkpoint on a mid-scan throw
 
   @Test("A per-window failure surfaces windowError and checkpoints at the 2nd window's end")

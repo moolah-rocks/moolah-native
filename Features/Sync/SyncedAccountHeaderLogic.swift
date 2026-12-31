@@ -33,7 +33,8 @@ enum SyncedAccountHeaderLogic {
   /// "Synced ".
   static func lastSyncedText(state: WalletSyncState?, now: Date) -> String {
     guard let lastSyncedAt = state?.lastSyncedAt, lastSyncedAt != .distantPast else {
-      return "Never synced"
+      return state?.lastError?.isBlockscoutIndexingPending == true
+        ? "Waiting for indexing" : "Never synced"
     }
     let formatter = RelativeDateTimeFormatter()
     formatter.unitsStyle = .short
@@ -206,6 +207,9 @@ enum SyncedAccountHeaderLogic {
   static func errorCaption(
     for error: WalletSyncError, account: Account, now: Date = Date()
   ) -> String {
+    if error.isBlockscoutIndexingPending {
+      return "Blockscout is still indexing transactions. Sync will resume when they are ready."
+    }
     switch error.kind {
     case .missingApiKey:
       return missingApiKeyCaption(provider: error.provider, account: account)

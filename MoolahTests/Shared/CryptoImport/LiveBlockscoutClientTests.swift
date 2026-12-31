@@ -129,6 +129,48 @@ struct LiveBlockscoutClientTests {
     }
   }
 
+  @Test
+  func indexedPrefixStopsAtFirstPendingBlockUsingStatusCode() async throws {
+    let client = makeClient { request in
+      let url = try #require(request.url)
+      let items = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+      let fromValue = try #require(items.first { $0.name == "startblock" }?.value)
+      let toValue = try #require(items.first { $0.name == "endblock" }?.value)
+      let from = try #require(UInt64(fromValue))
+      let to = try #require(UInt64(toValue))
+      let range = from...to
+      let response: String
+      if range.contains(19) {
+        response = #"{"status":"2","message":"completely different provider wording","result":[]}"#
+      } else if range.contains(15) {
+        response = #"{"status":"2","result":[{"partial":"ignored"}]}"#
+      } else if range.contains(10) {
+        response =
+          #"{"status":"1","message":"OK","result":[{"blockNumber":"10","timeStamp":"1700000000","transactionHash":"0xhash","index":"1","from":"0xabc","to":"0xdef","value":"1","isError":"0"}]}"#
+      } else {
+        response = #"{"status":"0","message":"No internal transactions found","result":[]}"#
+      }
+      return (AlchemyTestSupport.okResponse(for: request), Data(response.utf8))
+    }
+
+    let result = try await client.indexedInternalTransactions(
+      chain: .optimism, walletAddress: "0xabc", fromBlock: 10, toBlock: 20)
+    #expect(result?.throughBlock == 14)
+    #expect(result?.transactions.map(\.blockNumber) == [10])
+  }
+
+  @Test
+  func indexedPrefixPropagatesNonPendingProviderError() async throws {
+    let response = Data(#"{"status":"0","message":"Unavailable","result":"error"}"#.utf8)
+    let client = makeClient { request in
+      (AlchemyTestSupport.okResponse(for: request), response)
+    }
+    await #expect(throws: WalletSyncError.self) {
+      try await client.indexedInternalTransactions(
+        chain: .optimism, walletAddress: "0xabc", fromBlock: 10, toBlock: 20)
+    }
+  }
+
   @Test(arguments: [nil, "", "  "] as [String?])
   func missingKeyPreventsBothRequests(apiKey: String?) async throws {
     let client = makeClient(
