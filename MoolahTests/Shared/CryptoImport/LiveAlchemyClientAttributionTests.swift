@@ -13,7 +13,7 @@ struct LiveAlchemyClientAttributionTests {
     }
     do {
       _ = try await client.getAssetTransfers(
-        chain: .ethereum, walletAddress: "0xabc", fromBlock: 0, toBlock: nil)
+        chain: .ethereum, walletAddress: "0xabc", fromBlock: 0, toBlock: 0x2000000)
       Issue.record("expected throw")
     } catch let error as WalletSyncError {
       #expect(error.provider == .alchemy)

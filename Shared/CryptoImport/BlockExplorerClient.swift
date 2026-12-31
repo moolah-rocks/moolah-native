@@ -9,23 +9,42 @@ import os
 /// index it surfaces zero-value / `approve()` / failed signed txs
 /// (#919) and OP-stack internal ETH credits (#918).
 protocol BlockExplorerClient: Sendable {
-  /// Every transaction touching `walletAddress` (as `from` or `to`),
-  /// newest-first, paginated until the cursor is absent or a page
-  /// predates `fromBlock`. Includes failed / zero-value / `approve()`
-  /// txs — they are real signed txs that paid gas.
+  /// Highest block recorded in the explorer's index.
+  func indexedHead(chain: ChainConfig) async throws -> UInt64
+
+  /// Every mined transaction touching the address in the inclusive range,
+  /// including zero-value, failed and approve transactions that paid gas.
   func nativeTransactions(
-    chain: ChainConfig, walletAddress: String, fromBlock: UInt64
+    chain: ChainConfig, walletAddress: String, fromBlock: UInt64, toBlock: UInt64
   ) async throws -> [BlockscoutTransaction]
 
-  /// Contract-internal ETH transfers touching `walletAddress`, same
-  /// pagination contract. This is the data Alchemy cannot index on
-  /// OP-stack chains (#918).
+  /// Contract-internal ETH transfers in the inclusive range. A pending
+  /// indexing status fails the range so the caller can keep its checkpoint.
   func internalTransactions(
-    chain: ChainConfig, walletAddress: String, fromBlock: UInt64
+    chain: ChainConfig, walletAddress: String, fromBlock: UInt64, toBlock: UInt64
   ) async throws -> [BlockscoutInternalTx]
 }
 
-/// Live `BlockExplorerClient` over Blockscout's authenticated v2 REST API.
+private enum BlockscoutTransactionAction: String {
+  case native = "txlist"
+  case internalTx = "txlistinternal"
+
+  var stage: String {
+    switch self {
+    case .native: "blockscout.transactions"
+    case .internalTx: "blockscout.internalTransactions"
+    }
+  }
+
+  var emptyMessage: String {
+    switch self {
+    case .native: "No transactions found"
+    case .internalTx: "No internal transactions found"
+    }
+  }
+}
+
+/// Live client over Blockscout's authenticated, bounded RPC API.
 /// Resolves the current API key for every HTTP attempt, including retries.
 struct LiveBlockscoutClient: Sendable {
   private let session: URLSession
@@ -53,31 +72,17 @@ struct LiveBlockscoutClient: Sendable {
     self.logger = Logger(subsystem: "com.moolah.app", category: "BlockscoutClient")
   }
 
-  // MARK: - Internals
+  /// The provider caps the entire RPC result window at 10,000 records.
+  /// Split saturated ranges at a block boundary and fetch both halves;
+  /// offset pagination cannot reach records past that limit.
+  private static let resultLimit = 10_000
 
-  // Per-endpoint configuration for the generic Blockscout cursor-loop paginator: the URL path
-  // suffix, log-stage tag, page decoder, item accessor, cursor extractor, and per-item
-  // block-number accessor for one paginated Blockscout endpoint.
-  private struct PaginateConfig<Page, Item> {
-    let pathSuffix: String
-    let stage: String
-    let decode: (Data) throws -> Page
-    let items: (Page) -> [Item]
-    let cursor: (Page) -> BlockscoutPageParams?
-    let blockNumber: (Item) -> Int
-  }
-
-  /// Generic cursor loop shared by both endpoints. Stops when the cursor
-  /// is absent, when a page is empty, when a `BlockscoutPageParams` cursor
-  /// repeats (misbehaving provider guard, mirrors `LiveAlchemyClient`), or
-  /// once every item on a page predates `fromBlock` (newest-first ordering
-  /// means nothing older remains worth fetching).
-  private func paginate<Page, Item>(
+  private func fetchRows(
     chain: ChainConfig,
     walletAddress: String,
-    fromBlock: UInt64,
-    config: PaginateConfig<Page, Item>
-  ) async throws -> [Item] {
+    range: ClosedRange<UInt64>,
+    action: BlockscoutTransactionAction
+  ) async throws -> [BlockscoutRPCRow] {
     let signpostID = OSSignpostID(log: Signposts.cryptoSync)
     os_signpost(
       .begin,
@@ -87,73 +92,103 @@ struct LiveBlockscoutClient: Sendable {
       "chain %{public}d",
       chain.chainId)
     defer {
-      os_signpost(
-        .end,
-        log: Signposts.cryptoSync,
-        name: "blockscout.fetch",
-        signpostID: signpostID)
+      os_signpost(.end, log: Signposts.cryptoSync, name: "blockscout.fetch", signpostID: signpostID)
     }
-    var collected: [Item] = []
-    var pageParams: BlockscoutPageParams?
-    var seenCursors: Set<BlockscoutPageParams> = []
-    while true {
-      // Explicit per-iteration cancellation check (don't rely on the rate limiter's).
+    var rows: [BlockscoutRPCRow] = []
+    var remaining = [range]
+    while let window = remaining.popLast() {
       try Task.checkCancellation()
-      if let pageParams, !seenCursors.insert(pageParams).inserted { break }
-      let request = try buildRequest(
-        chain: chain,
-        walletAddress: walletAddress,
-        pathSuffix: config.pathSuffix,
-        pageParams: pageParams)
-      let data = try await send(request: request, stage: config.stage)
-      let page: Page
-      do {
-        page = try config.decode(data)
-      } catch let error as WalletSyncError {
-        throw error
-      } catch {
-        logger.error(
-          "Blockscout \(config.stage, privacy: .public) decode failed for chain \(chain.chainId, privacy: .public): \(error.localizedDescription, privacy: .public)"
+      let page = try await fetchPage(
+        chain: chain, walletAddress: walletAddress, range: window, action: action)
+      if page.count < Self.resultLimit {
+        rows.append(contentsOf: page)
+        continue
+      }
+      guard window.lowerBound < window.upperBound else {
+        throw WalletSyncError.providerError(
+          stage: action.stage,
+          code: 0,
+          message:
+            "Transaction limit reached for block \(window.lowerBound). Report this block number to Moolah support."
         )
-        throw WalletSyncError.providerMalformedResponse(stage: config.stage)
       }
-      let pageItems = config.items(page)
-      if pageItems.isEmpty { break }
-      collected.append(contentsOf: pageItems)
-      // Newest-first: if the whole page is older than fromBlock, stop.
-      if pageItems.allSatisfy({ UInt64(config.blockNumber($0).magnitude) < fromBlock }) {
-        break
-      }
-      guard let next = config.cursor(page) else { break }
-      pageParams = next
+      let midpoint = window.lowerBound + (window.upperBound - window.lowerBound) / 2
+      remaining.append(window.lowerBound...midpoint)
+      remaining.append((midpoint + 1)...window.upperBound)
     }
-    return collected
+    return rows
+  }
+
+  private func fetchPage(
+    chain: ChainConfig,
+    walletAddress: String,
+    range: ClosedRange<UInt64>,
+    action: BlockscoutTransactionAction
+  ) async throws -> [BlockscoutRPCRow] {
+    let request = try buildRequest(
+      chain: chain,
+      module: "account",
+      action: action.rawValue,
+      parameters: [
+        .init(name: "address", value: walletAddress),
+        .init(name: "startblock", value: String(range.lowerBound)),
+        .init(name: "endblock", value: String(range.upperBound)),
+        .init(name: "sort", value: "desc"),
+        .init(name: "page", value: "1"),
+        .init(name: "offset", value: String(Self.resultLimit)),
+        .init(name: "include_zero_value", value: "true"),
+      ])
+    let data = try await send(request: request, stage: action.stage)
+    let page: BlockscoutRPCPage
+    do {
+      page = try JSONDecoder().decode(BlockscoutRPCPage.self, from: data)
+    } catch {
+      throw WalletSyncError.providerMalformedResponse(stage: action.stage)
+    }
+    if page.status == "2" {
+      throw WalletSyncError.providerError(
+        stage: action.stage,
+        code: 2,
+        message:
+          "Internal transactions in blocks \(range.lowerBound)–\(range.upperBound) are still being indexed. Retry shortly."
+      )
+    }
+    let items = page.result
+    guard page.status == "1" || (page.status == "0" && page.message == action.emptyMessage) else {
+      throw WalletSyncError.providerError(
+        stage: action.stage, code: Int(page.status) ?? 0, message: page.message)
+    }
+    guard
+      page.status == "1" || items.isEmpty,
+      items.allSatisfy({ row in
+        guard let block = UInt64(row.blockNumber) else { return false }
+        return range.contains(block)
+      })
+    else {
+      throw WalletSyncError.providerMalformedResponse(stage: action.stage)
+    }
+    return items
   }
 
   private func buildRequest(
-    chain: ChainConfig,
-    walletAddress: String,
-    pathSuffix: String,
-    pageParams: BlockscoutPageParams?
+    chain: ChainConfig, module: String, action: String, parameters: [URLQueryItem] = []
   ) throws -> URLRequest {
     var components = URLComponents()
     components.scheme = "https"
     components.host = "api.blockscout.com"
-    components.path = "/\(chain.chainId)/api/v2/addresses/\(walletAddress)/\(pathSuffix)"
-    let cursorItems = pageParams?.queryItems ?? []
-    components.queryItems = cursorItems.isEmpty ? nil : cursorItems
+    components.path = "/v2/api"
+    components.queryItems =
+      [
+        .init(name: "chain_id", value: String(chain.chainId)),
+        .init(name: "module", value: module),
+        .init(name: "action", value: action),
+      ] + parameters
     guard let url = components.url else {
-      throw WalletSyncError.network(
-        underlyingDescription: "Malformed Blockscout URL for chain \(chain.chainId)")
+      throw WalletSyncError.network(underlyingDescription: "Malformed Blockscout URL")
     }
     var request = URLRequest(url: url)
     request.httpMethod = "GET"
     request.setValue("application/json", forHTTPHeaderField: "Accept")
-    // Hash/address is `.private`; chain is `.public` — matches the
-    // Alchemy client's privacy table.
-    logger.debug(
-      "Blockscout GET chain \(chain.chainId, privacy: .public) \(pathSuffix, privacy: .public) address \(walletAddress, privacy: .private) paged \(pageParams != nil, privacy: .public)"
-    )
     return request
   }
 
@@ -271,48 +306,46 @@ struct LiveBlockscoutClient: Sendable {
 }
 
 extension LiveBlockscoutClient: BlockExplorerClient {
+  func indexedHead(chain: ChainConfig) async throws -> UInt64 {
+    try await attributingErrors(to: .blockExplorer) {
+      let stage = "blockscout.indexedHead"
+      let request = try buildRequest(chain: chain, module: "block", action: "eth_block_number")
+      let data = try await send(request: request, stage: stage)
+      let envelope: JSONRPCResponse<String>
+      do {
+        envelope = try JSONDecoder().decode(JSONRPCResponse<String>.self, from: data)
+      } catch {
+        throw WalletSyncError.providerMalformedResponse(stage: stage)
+      }
+      if let error = envelope.error {
+        throw WalletSyncError.providerError(stage: stage, code: error.code, message: error.message)
+      }
+      guard let result = envelope.result, let block = RPCHex.parseUInt64(result) else {
+        throw WalletSyncError.providerMalformedResponse(stage: stage)
+      }
+      return block
+    }
+  }
+
   func nativeTransactions(
-    chain: ChainConfig, walletAddress: String, fromBlock: UInt64
+    chain: ChainConfig, walletAddress: String, fromBlock: UInt64, toBlock: UInt64
   ) async throws -> [BlockscoutTransaction] {
     try await attributingErrors(to: .blockExplorer) {
-      try await paginate(
-        chain: chain,
-        walletAddress: walletAddress,
-        fromBlock: fromBlock,
-        config: PaginateConfig(
-          pathSuffix: "transactions",
-          stage: "blockscout.transactions",
-          decode: { try JSONDecoder().decode(BlockscoutTransactionsPage.self, from: $0) },
-          items: { $0.items },
-          cursor: { $0.nextPageParams },
-          blockNumber: { $0.blockNumber }))
+      guard fromBlock <= toBlock else { return [] }
+      let rows = try await fetchRows(
+        chain: chain, walletAddress: walletAddress, range: fromBlock...toBlock, action: .native)
+      return try rows.map { try $0.nativeTransaction() }
     }
   }
 
   func internalTransactions(
-    chain: ChainConfig, walletAddress: String, fromBlock: UInt64
+    chain: ChainConfig, walletAddress: String, fromBlock: UInt64, toBlock: UInt64
   ) async throws -> [BlockscoutInternalTx] {
     try await attributingErrors(to: .blockExplorer) {
-      try await paginate(
-        chain: chain,
-        walletAddress: walletAddress,
-        fromBlock: fromBlock,
-        config: PaginateConfig(
-          pathSuffix: "internal-transactions",
-          stage: "blockscout.internalTransactions",
-          decode: { data in
-            let page = try JSONDecoder().decode(BlockscoutInternalTxPage.self, from: data)
-            if page.meta?.status == 2 {
-              throw WalletSyncError.providerError(
-                stage: "blockscout.internalTransactions",
-                code: 2,
-                message: "Internal transactions are still being indexed. Retry shortly.")
-            }
-            return page
-          },
-          items: { $0.items },
-          cursor: { $0.nextPageParams },
-          blockNumber: { $0.blockNumber }))
+      guard fromBlock <= toBlock else { return [] }
+      let rows = try await fetchRows(
+        chain: chain, walletAddress: walletAddress, range: fromBlock...toBlock, action: .internalTx)
+      return try rows.map { try $0.internalTransaction() }
     }
   }
 }

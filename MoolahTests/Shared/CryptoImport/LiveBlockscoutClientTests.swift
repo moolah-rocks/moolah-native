@@ -28,10 +28,15 @@ struct LiveBlockscoutClientTests {
       return (AlchemyTestSupport.okResponse(for: req), fixture)
     }
     let txs = try await client.nativeTransactions(
-      chain: .ethereum, walletAddress: "0xABC", fromBlock: 0)
+      chain: .ethereum, walletAddress: "0xABC", fromBlock: 0, toBlock: 200_000_000)
     let url = try #require(BlockscoutURLProtocolStub.lastRequest?.url)
     #expect(url.host == "api.blockscout.com")
-    #expect(url.path == "/1/api/v2/addresses/0xABC/transactions")
+    #expect(url.path == "/v2/api")
+    let params = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+    #expect(params.contains(.init(name: "chain_id", value: "1")))
+    #expect(params.contains(.init(name: "action", value: "txlist")))
+    #expect(params.contains(.init(name: "startblock", value: "0")))
+    #expect(params.contains(.init(name: "endblock", value: "200000000")))
     #expect(
       BlockscoutURLProtocolStub.lastRequest?.value(forHTTPHeaderField: "Authorization")
         == "Bearer proapi_test")
@@ -46,52 +51,81 @@ struct LiveBlockscoutClientTests {
       return (AlchemyTestSupport.okResponse(for: req), fixture)
     }
     _ = try await client.internalTransactions(
-      chain: .optimism, walletAddress: "0xABC", fromBlock: 0)
+      chain: .optimism, walletAddress: "0xABC", fromBlock: 0, toBlock: 200_000_000)
     let url = try #require(BlockscoutURLProtocolStub.lastRequest?.url)
     #expect(url.host == "api.blockscout.com")
-    #expect(url.path == "/10/api/v2/addresses/0xABC/internal-transactions")
+    #expect(url.path == "/v2/api")
+    let params = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+    #expect(params.contains(.init(name: "chain_id", value: "10")))
+    #expect(params.contains(.init(name: "action", value: "txlistinternal")))
+    #expect(params.contains(.init(name: "startblock", value: "0")))
+    #expect(params.contains(.init(name: "endblock", value: "200000000")))
   }
 
   @Test
-  func paginatesUntilCursorAbsentAndStopsBelowFromBlock() async throws {
-    // Page 1: one item at block 100, cursor → block 50.
-    // Page 2: one item at block 40 (below fromBlock 45) → stop, no page 3.
-    let page1 = Data(
-      #"""
-      {"items":[{"hash":"0xaa","block_number":100,"timestamp":"2024-01-01T00:00:00.000000Z","from":{"hash":"0xabc"},"to":{"hash":"0xdef"},"value":"10","status":"ok","result":"success"}],"next_page_params":{"block_number":50,"index":1}}
-      """#.utf8)
-    let page2 = Data(
-      #"""
-      {"items":[{"hash":"0xbb","block_number":40,"timestamp":"2024-01-01T00:00:00.000000Z","from":{"hash":"0xabc"},"to":{"hash":"0xdef"},"value":"10","status":"ok","result":"success"}],"next_page_params":{"block_number":10,"index":1,"items_count":50}}
-      """#.utf8)
-    let calls = TestCallRecorder()
-    let client = makeClient { req in
-      #expect(req.value(forHTTPHeaderField: "Authorization") == "Bearer proapi_test")
-      calls.record(request: req)
-      let hasCursor = req.url?.query?.contains("block_number=50") ?? false
-      return (AlchemyTestSupport.okResponse(for: req), hasCursor ? page2 : page1)
+  func indexedHeadUsesBlockscoutDatabaseHead() async throws {
+    let response = Data(#"{"jsonrpc":"2.0","id":1,"result":"0x1234"}"#.utf8)
+    let client = makeClient { request in
+      BlockscoutURLProtocolStub.captureRequest(request)
+      return (AlchemyTestSupport.okResponse(for: request), response)
+    }
+    #expect(try await client.indexedHead(chain: .optimism) == 0x1234)
+    let url = try #require(BlockscoutURLProtocolStub.lastRequest?.url)
+    let params = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+    #expect(params.contains(.init(name: "module", value: "block")))
+    #expect(params.contains(.init(name: "action", value: "eth_block_number")))
+  }
+
+  @Test
+  func emptyCompletedBoundedInternalHistorySucceeds() async throws {
+    let response = Data(
+      #"{"status":"0","message":"No internal transactions found","result":[]}"#.utf8)
+    let client = makeClient { request in
+      (AlchemyTestSupport.okResponse(for: request), response)
+    }
+    let transfers = try await client.internalTransactions(
+      chain: .optimism, walletAddress: "0xabc", fromBlock: 120, toBlock: 200)
+    #expect(transfers.isEmpty)
+  }
+
+  @Test
+  func cappedResultSplitsRangeWithoutLosingBoundaryBlocks() async throws {
+    let row =
+      #"{"blockNumber":"10","timeStamp":"1700000000","hash":"0xa","from":"0xabc","to":"0xdef","value":"1","isError":"0"}"#
+    let capped = Data(
+      (#"{"status":"1","message":"OK","result":["#
+        + Array(repeating: row, count: 10_000).joined(separator: ",") + "]}").utf8)
+    let client = makeClient { request in
+      let query = request.url?.query ?? ""
+      if query.contains("startblock=10") && query.contains("endblock=20") {
+        return (AlchemyTestSupport.okResponse(for: request), capped)
+      }
+      let block = query.contains("endblock=15") ? 15 : 16
+      let item = row.replacingOccurrences(
+        of: #""blockNumber":"10""#, with: #""blockNumber":"\#(block)""#)
+      let response = Data((#"{"status":"1","message":"OK","result":["# + item + "]}").utf8)
+      return (AlchemyTestSupport.okResponse(for: request), response)
     }
     let txs = try await client.nativeTransactions(
-      chain: .ethereum, walletAddress: "0xabc", fromBlock: 45)
-    #expect(txs.map(\.hash) == ["0xaa", "0xbb"])
-    #expect(calls.captured.count == 2)  // stopped: page2's last block 40 < fromBlock 45
+      chain: .ethereum, walletAddress: "0xabc", fromBlock: 10, toBlock: 20)
+    #expect(txs.map(\.blockNumber) == [16, 15])
   }
 
   @Test
   func pendingInternalTransactionsFailSync() async throws {
     let response = Data(
-      #"{"items":[],"next_page_params":null,"meta":{"status":2,"message":"pending"}}"#.utf8)
+      #"{"status":"2","message":"pending","result":[]}"#.utf8)
     let client = makeClient { request in
       (AlchemyTestSupport.okResponse(for: request), response)
     }
     let expected = WalletSyncError.providerError(
       stage: "blockscout.internalTransactions",
       code: 2,
-      message: "Internal transactions are still being indexed. Retry shortly."
+      message: "Internal transactions in blocks 0–200000000 are still being indexed. Retry shortly."
     ).attributed(to: .blockExplorer)
     await #expect(throws: expected) {
       _ = try await client.internalTransactions(
-        chain: .optimism, walletAddress: "0xabc", fromBlock: 0)
+        chain: .optimism, walletAddress: "0xabc", fromBlock: 0, toBlock: 200_000_000)
     }
   }
 
@@ -105,12 +139,15 @@ struct LiveBlockscoutClientTests {
       })
     let expected = WalletSyncError.missingApiKey.attributed(to: .blockExplorer)
     await #expect(throws: expected) {
+      _ = try await client.indexedHead(chain: .ethereum)
+    }
+    await #expect(throws: expected) {
       _ = try await client.nativeTransactions(
-        chain: .ethereum, walletAddress: "0xabc", fromBlock: 0)
+        chain: .ethereum, walletAddress: "0xabc", fromBlock: 0, toBlock: 200_000_000)
     }
     await #expect(throws: expected) {
       _ = try await client.internalTransactions(
-        chain: .optimism, walletAddress: "0xabc", fromBlock: 0)
+        chain: .optimism, walletAddress: "0xabc", fromBlock: 0, toBlock: 200_000_000)
     }
   }
 
@@ -121,7 +158,7 @@ struct LiveBlockscoutClientTests {
     }
     await #expect(throws: WalletSyncError.invalidApiKey.attributed(to: .blockExplorer)) {
       _ = try await client.nativeTransactions(
-        chain: .ethereum, walletAddress: "0xabc", fromBlock: 0)
+        chain: .ethereum, walletAddress: "0xabc", fromBlock: 0, toBlock: 200_000_000)
     }
   }
 
@@ -132,7 +169,7 @@ struct LiveBlockscoutClientTests {
     }
     do {
       _ = try await client.nativeTransactions(
-        chain: .ethereum, walletAddress: "0xabc", fromBlock: 0)
+        chain: .ethereum, walletAddress: "0xabc", fromBlock: 0, toBlock: 200_000_000)
       Issue.record("Expected WalletSyncError.rateLimited")
     } catch let error as WalletSyncError {
       guard case .rateLimited = error.kind else {
@@ -152,7 +189,7 @@ struct LiveBlockscoutClientTests {
     }
     do {
       _ = try await client.nativeTransactions(
-        chain: .ethereum, walletAddress: "0xabc", fromBlock: 0)
+        chain: .ethereum, walletAddress: "0xabc", fromBlock: 0, toBlock: 200_000_000)
       Issue.record("Expected WalletSyncError.providerMalformedResponse")
     } catch let error as WalletSyncError {
       guard case .providerMalformedResponse(let stage) = error.kind else {

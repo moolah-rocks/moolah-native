@@ -32,13 +32,10 @@ enum TransferReceiptCoalescer {
   /// the fetch set entirely, so each unique hash's receipt is fetched at
   /// most once per `WalletSyncEngine.build`/`buildWindow` pass.
   ///
-  /// Per-receipt fetch failures (network blip, rate limit on a single
-  /// hash, malformed response) log and are dropped from the returned
-  /// dictionary; affected events ship without a gas leg. This keeps a
-  /// single bad receipt from failing the whole account, mirroring the
-  /// builder's per-row decode-failure policy elsewhere. Cancellation is
-  /// re-thrown so the group cancels every sibling and the caller sees
-  /// the cancellation rather than a missing leg.
+  /// Receipt failures for confirmed wallet-signed hashes fail the build
+  /// so a checkpoint cannot advance past missing gas. Receipts for other
+  /// hashes are best-effort for gas attribution. Cancellation propagates
+  /// for every hash.
   static func fetchReceipts(
     groups: [[AlchemyTransfer]],
     extraSignedHashes: [String] = [],
@@ -54,12 +51,13 @@ enum TransferReceiptCoalescer {
     }
     hashes.removeAll { prefetched[$0] != nil }
     var receipts = prefetched
-    guard !hashes.isEmpty else { return receipts }
     receipts.reserveCapacity(hashes.count + prefetched.count)
+    let required = Set(extraSignedHashes)
     try await withThrowingTaskGroup(of: AlchemyTransactionReceipt?.self) { group in
       for hash in hashes {
         group.addTask {
-          try await fetchOne(hash: hash, chain: chain, alchemy: alchemy)
+          try await fetchOne(
+            hash: hash, chain: chain, alchemy: alchemy, required: required.contains(hash))
         }
       }
       for try await maybeReceipt in group {
@@ -68,25 +66,31 @@ enum TransferReceiptCoalescer {
         }
       }
     }
+    guard
+      required.allSatisfy({ hash in
+        guard let receipt = receipts[hash] else { return false }
+        return receipt.hash.lowercased() == hash.lowercased()
+          && receipt.from.lowercased() == walletAddress.lowercased()
+      })
+    else {
+      throw WalletSyncError.providerMalformedResponse(stage: "getTransactionReceipt")
+    }
     return receipts
   }
 
-  /// Single-hash receipt fetch with the per-hash error-containment
-  /// policy. `CancellationError` re-throws so the enclosing `TaskGroup`
-  /// (and the outer build) terminate cleanly; every other failure logs
-  /// and returns `nil` so the affected event ships without a gas leg.
-  /// This keeps a transient receipt failure from blocking the rest of
-  /// the account's sync.
+  /// Fetches a receipt; failures on known signed transactions propagate.
   private static func fetchOne(
     hash: String,
     chain: ChainConfig,
-    alchemy: any ChainDataClient
+    alchemy: any ChainDataClient,
+    required: Bool
   ) async throws -> AlchemyTransactionReceipt? {
     do {
       return try await alchemy.getTransactionReceipt(chain: chain, hash: hash)
     } catch is CancellationError {
       throw CancellationError()
     } catch {
+      if required { throw error }
       logger.notice(
         "Skipping gas leg for hash \(hash, privacy: .private) — receipt fetch failed: \(error.localizedDescription, privacy: .public)"
       )

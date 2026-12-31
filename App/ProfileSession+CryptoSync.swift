@@ -172,7 +172,6 @@ extension ProfileSession {
     // the single-shot batch.
     let windowedRunner = WindowedWalletSyncRunner(
       engine: walletSyncEngine,
-      chainClient: chainClient,
       applyEngine: walletApplyEngine)
     let coinstashSource = makeCoinstashSource(
       registry: registry,

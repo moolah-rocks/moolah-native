@@ -70,7 +70,7 @@ struct LiveAlchemyClientPaginationTests {
     }
 
     let transfers = try await client.getAssetTransfers(
-      chain: .optimism, walletAddress: "0xWALLET", fromBlock: 0, toBlock: nil
+      chain: .optimism, walletAddress: "0xWALLET", fromBlock: 0, toBlock: 0x2000000
     )
 
     // 2 pages × 2 directions = 4 concatenated transfers.
@@ -106,14 +106,12 @@ struct LiveAlchemyClientPaginationTests {
       )
     }
 
-    let transfers = try await client.getAssetTransfers(
-      chain: .optimism, walletAddress: "0xWALLET", fromBlock: 0, toBlock: nil
-    )
-
-    // The client must stop the first time it is handed a pageKey it has
-    // already requested: 2 requests per direction (initial + the repeat
-    // that triggers the guard), 4 total — never the bounded 5/direction.
-    #expect(calls.captured.count == 4)
-    #expect(transfers.count == 4)
+    await #expect(throws: WalletSyncError.self) {
+      try await client.getAssetTransfers(
+        chain: .optimism, walletAddress: "0xWALLET", fromBlock: 0, toBlock: 0x2000000)
+    }
+    // A repeated continuation is incomplete history. Fail after the first
+    // direction's second request so its checkpoint cannot advance.
+    #expect(calls.captured.count == 2)
   }
 }

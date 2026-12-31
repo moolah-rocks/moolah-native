@@ -54,17 +54,8 @@ enum WalletSyncWindowMath {
   /// `[window.from, window.to]`. The caller fetches the native context once
   /// for the whole range and partitions it per window with this.
   ///
-  /// A row whose `blockNum` can't be parsed is dropped only so this stays a
-  /// total function over any `[AlchemyTransfer]` — it is NOT a meaningful
-  /// defensive filter here: the native rows this partitions are built by
-  /// `BlockscoutTransferAdapter`, which synthesises `blockNum` from a typed
-  /// integer (`"0x" + String(block, radix: 16)`), so every row is
-  /// guaranteed parseable and no row is ever actually dropped. (This
-  /// differs from `WalletSyncEngine.maxBlockNumber`, where the same parse
-  /// rule guards a watermark against a genuinely provider-sourced string.)
-  /// If a future wire-format change ever fed unparseable native rows in,
-  /// they'd be excluded silently — the single-shot `build` path would
-  /// instead surface that as the "builder dropped all transfers" warning.
+  /// Native rows have a typed block number before adaptation. Callers
+  /// validate provider-sourced ERC-20 block numbers before partitioning.
   static func partition(
     _ rows: [AlchemyTransfer], into window: WalletSyncWindow
   ) -> [AlchemyTransfer] {

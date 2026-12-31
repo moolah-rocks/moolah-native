@@ -158,6 +158,8 @@ actor StubChainClient: ChainDataClient {
     nil
   }
 
+  func safeHead(chain: ChainConfig) async throws -> UInt64 { 200_000_000 }
+
   func getAssetTransfers(
     chain: ChainConfig,
     walletAddress: String,

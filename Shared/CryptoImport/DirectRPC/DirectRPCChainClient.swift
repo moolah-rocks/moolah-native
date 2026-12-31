@@ -17,8 +17,8 @@ struct DirectRPCChainClient {
   private let metadata: TokenMetadataResolver
 
   /// - Parameters:
-  ///   - rpc: The JSON-RPC transport used for `eth_blockNumber`,
-  ///     `eth_getLogs`, `eth_getBlockByNumber` (timestamps), and the
+  ///   - rpc: The JSON-RPC transport used for `eth_getLogs`,
+  ///     `eth_getBlockByNumber` (safe head and timestamps), and the
   ///     `eth_call`s the metadata resolver issues.
   ///   - batcher: Walks the block range in adaptive chunks, shrinking on a
   ///     provider range-limit failure. Defaults to the standard batcher.
@@ -38,10 +38,14 @@ struct DirectRPCChainClient {
 // MARK: - ChainDataClient
 
 extension DirectRPCChainClient: ChainDataClient {
-  func currentHead(chain: ChainConfig) async throws -> UInt64? {
+  func safeHead(chain: ChainConfig) async throws -> UInt64 {
     try await attributingErrors(to: .directRPC) {
-      try await rpc.blockNumber()
+      try await rpc.safeBlockNumber()
     }
+  }
+
+  func currentHead(chain: ChainConfig) async throws -> UInt64? {
+    try await safeHead(chain: chain)
   }
 
   func getAssetTransfers(
@@ -68,9 +72,9 @@ extension DirectRPCChainClient: ChainDataClient {
       let logs = deduplicated(combined).filter { isRelevant($0, chain: chain) }
       guard !logs.isEmpty else { return [] }
 
-      let uniqueBlocks = Set(logs.compactMap { RPCHex.parseUInt64($0.blockNumber) })
+      let uniqueBlocks = try blockNumbers(in: logs, range: fromBlock...head)
       let timestamps = try await rpc.blockTimestamps(Array(uniqueBlocks))
-      let metadataByContract = await resolveMetadata(for: logs)
+      let metadataByContract = try await resolveMetadata(for: logs)
 
       return logs.compactMap { log -> AlchemyTransfer? in
         guard let block = RPCHex.parseUInt64(log.blockNumber),
@@ -92,7 +96,8 @@ extension DirectRPCChainClient: ChainDataClient {
   ) async throws -> AlchemyTransactionReceipt {
     try await attributingErrors(to: .directRPC) {
       let receipt = try await rpc.transactionReceipt(hash: hash)
-      guard let gasUsed = HexDecimal.parse(receipt.gasUsed),
+      guard receipt.transactionHash.lowercased() == hash.lowercased(),
+        let gasUsed = HexDecimal.parse(receipt.gasUsed),
         let effectiveGasPrice = HexDecimal.parse(receipt.effectiveGasPrice)
       else {
         throw WalletSyncError.providerMalformedResponse(stage: "getTransactionReceipt")
@@ -104,7 +109,7 @@ extension DirectRPCChainClient: ChainDataClient {
         return parsed
       }
       return AlchemyTransactionReceipt(
-        hash: receipt.transactionHash,
+        hash: hash,
         gasUsed: gasUsed,
         effectiveGasPrice: effectiveGasPrice,
         from: receipt.from.lowercased(),
@@ -134,11 +139,10 @@ extension DirectRPCChainClient: ChainDataClient {
 
 extension DirectRPCChainClient {
   /// The upper bound of the scan window: `toBlock` when the caller supplied
-  /// one (a windowed scan — no extra round-trip), else the live
-  /// `eth_blockNumber` head (today's "scan to head" behaviour).
+  /// one (a bounded scan), else the node's safe head.
   private func resolveUpperBound(_ toBlock: UInt64?) async throws -> UInt64 {
     if let toBlock { return toBlock }
-    return try await rpc.blockNumber()
+    return try await rpc.safeBlockNumber()
   }
 
   /// One indexed-topic pass over `[from, to]`, walked in adaptive chunks.
@@ -204,6 +208,16 @@ extension DirectRPCChainClient {
     return true
   }
 
+  private func blockNumbers(in logs: [RPCLog], range: ClosedRange<UInt64>) throws -> Set<UInt64> {
+    try Set(
+      logs.map { log in
+        guard let block = RPCHex.parseUInt64(log.blockNumber), range.contains(block) else {
+          throw WalletSyncError.providerMalformedResponse(stage: "getLogs")
+        }
+        return block
+      })
+  }
+
   /// Resolves `decimals()`/`symbol()` for every unique contract among
   /// `logs`, concurrently — the resolver actor coalesces duplicate in-flight
   /// lookups for the same contract. Contracts whose metadata is `nil`
@@ -211,17 +225,17 @@ extension DirectRPCChainClient {
   /// dropped by the caller.
   private func resolveMetadata(
     for logs: [RPCLog]
-  ) async -> [String: TokenMetadataResolver.Metadata] {
+  ) async throws -> [String: TokenMetadataResolver.Metadata] {
     let contracts = Set(logs.map { $0.address.lowercased() })
     let resolver = metadata
-    return await withTaskGroup(
+    return try await withThrowingTaskGroup(
       of: (String, TokenMetadataResolver.Metadata?).self
     ) { group in
       for contract in contracts {
-        group.addTask { (contract, await resolver.metadata(for: contract)) }
+        group.addTask { (contract, try await resolver.metadata(for: contract)) }
       }
       var resolved: [String: TokenMetadataResolver.Metadata] = [:]
-      for await (contract, tokenMetadata) in group {
+      for try await (contract, tokenMetadata) in group {
         if let tokenMetadata { resolved[contract] = tokenMetadata }
       }
       return resolved

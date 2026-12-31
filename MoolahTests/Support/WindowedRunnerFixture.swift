@@ -67,7 +67,6 @@ enum WindowedRunnerFixture {
       clock: { pinnedNow })
     let runner = WindowedWalletSyncRunner(
       engine: engine,
-      chainClient: chain,
       applyEngine: applyEngine,
       segmentBlockWindow: segmentBlockWindow)
     return Setup(backend: backend, database: database, chain: chain, runner: runner)

@@ -1,19 +1,15 @@
 {
-  "items": [
+  "status": "1",
+  "message": "OK",
+  "result": [
     {
-      "hash": "0x7ce005a7bc9ca2d793ee9e57426f4103b06c2d02e8505f791b2291d9aa202df1",
-      "block_number": 19002820,
-      "timestamp": "2024-01-14T04:44:11.000000Z",
+      "blockNumber": "19002820",
+      "timeStamp": "1705207451",
+      "from": "0xa4B572eA1B6F734fC88a0a004C5301F8dad54d60",
+      "to": "0x99C9fc46f92E8a1c0deC1b1747d010903E884bE1",
       "value": "90000000000000000",
-      "status": "ok",
-      "result": "success",
-      "from": {
-        "hash": "0xa4B572eA1B6F734fC88a0a004C5301F8dad54d60"
-      },
-      "to": {
-        "hash": "0x99C9fc46f92E8a1c0deC1b1747d010903E884bE1"
-      }
+      "isError": "0",
+      "hash": "0x7ce005a7bc9ca2d793ee9e57426f4103b06c2d02e8505f791b2291d9aa202df1"
     }
-  ],
-  "next_page_params": null
+  ]
 }

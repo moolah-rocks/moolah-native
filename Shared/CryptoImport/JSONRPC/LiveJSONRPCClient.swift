@@ -86,6 +86,18 @@ struct LiveJSONRPCClient: Sendable {
     return value
   }
 
+  func safeBlockNumber() async throws -> UInt64 {
+    let stage = "safeHead"
+    let block: BlockNumberResult = try await call(
+      method: "eth_getBlockByNumber",
+      params: BlockByNumberParams(blockHex: "safe"),
+      stage: stage)
+    guard let number = RPCHex.parseUInt64(block.number) else {
+      throw WalletSyncError.providerMalformedResponse(stage: stage)
+    }
+    return number
+  }
+
   /// Fetches each block's Unix timestamp as a single JSON-RPC batch — one
   /// HTTP request regardless of how many blocks are asked for. Each request
   /// is `eth_getBlockByNumber(blockHex, false)` (`false` = omit full

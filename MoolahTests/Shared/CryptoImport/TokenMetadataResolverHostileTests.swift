@@ -62,7 +62,7 @@ struct TokenMetadataResolverHostileTests {
         throw URLError(.unknown)
       }
     }
-    let metadata = await resolver.metadata(for: Support.contract)
+    let metadata = try await resolver.metadata(for: Support.contract)
     #expect(metadata == .init(decimals: 6, symbol: nil))
   }
 
@@ -83,11 +83,32 @@ struct TokenMetadataResolverHostileTests {
         for: request,
         body: #"{"jsonrpc":"2.0","id":1,"result":"0x\#(outOfRangeDecimals)"}"#)
     }
-    let metadata = await resolver.metadata(for: Support.contract)
+    let metadata = try await resolver.metadata(for: Support.contract)
     #expect(metadata == nil)
   }
 
   // MARK: - Transient failures are not negative-cached
+
+  @Test
+  func rpcLimitErrorPropagatesAndAllowsRetry() async throws {
+    let resolver = Self.makeResolver { request in
+      if TokenMetadataHostileURLProtocolStub.requestCount == 1 {
+        return Support.okResponse(
+          for: request,
+          body: #"{"jsonrpc":"2.0","id":1,"error":{"code":-32005,"message":"limit exceeded"}}"#)
+      }
+      if Support.selector(from: request) == Support.decimalsSelector {
+        return Support.okResponse(for: request, body: #"{"jsonrpc":"2.0","id":1,"result":"0x6"}"#)
+      }
+      return Support.okResponse(for: request, body: #"{"jsonrpc":"2.0","id":1,"result":"0x"}"#)
+    }
+    await #expect(throws: WalletSyncError.self) {
+      try await resolver.metadata(for: Support.contract)
+    }
+    let resolved = try await resolver.metadata(for: Support.contract)
+    #expect(resolved?.decimals == 6)
+    #expect(TokenMetadataHostileURLProtocolStub.requestCount == 3)
+  }
 
   @Test
   func transientDecimalsRateLimitFailureIsNotCachedAndRetriesOnNextLookup() async throws {
@@ -108,13 +129,15 @@ struct TokenMetadataResolverHostileTests {
         Data()
       )
     }
-    let first = await resolver.metadata(for: Support.contract)
-    #expect(first == nil)
+    await #expect(throws: WalletSyncError.self) {
+      try await resolver.metadata(for: Support.contract)
+    }
     let callsAfterFirstLookup = TokenMetadataHostileURLProtocolStub.requestCount
     #expect(callsAfterFirstLookup == 4)  // the retry policy's full attempt budget
 
-    let second = await resolver.metadata(for: Support.contract)
-    #expect(second == nil)
+    await #expect(throws: WalletSyncError.self) {
+      try await resolver.metadata(for: Support.contract)
+    }
     // Not negative-cached: the second lookup re-issues its own full retry
     // budget of `eth_call`s rather than returning an already-cached `nil`.
     #expect(TokenMetadataHostileURLProtocolStub.requestCount == callsAfterFirstLookup * 2)
@@ -148,14 +171,16 @@ struct TokenMetadataResolverHostileTests {
         throw URLError(.unknown)
       }
     }
-    let first = await resolver.metadata(for: Support.contract)
-    #expect(first == nil)
+    await #expect(throws: WalletSyncError.self) {
+      try await resolver.metadata(for: Support.contract)
+    }
     let callsAfterFirstLookup = TokenMetadataHostileURLProtocolStub.requestCount
     // 1 decimals() call + the retry policy's full 4-attempt symbol() budget.
     #expect(callsAfterFirstLookup == 5)
 
-    let second = await resolver.metadata(for: Support.contract)
-    #expect(second == nil)
+    await #expect(throws: WalletSyncError.self) {
+      try await resolver.metadata(for: Support.contract)
+    }
     // Not negative-cached: the second lookup re-issues both calls (its own
     // decimals() call plus a fresh full symbol() retry budget) rather than
     // returning an already-cached result.

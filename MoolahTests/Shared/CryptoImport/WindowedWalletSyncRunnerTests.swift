@@ -42,6 +42,49 @@ struct WindowedWalletSyncRunnerTests {
     #expect(state?.lastSyncedBlockNumber == 600_000)
   }
 
+  @Test
+  func windowedSyncStopsAtExplorerIndexedBound() async throws {
+    let blockExplorer = RecordingBlockExplorerClientStub()
+    blockExplorer.setIndexedHead(140)
+    let setup = try WindowedRunnerFixture.make(
+      head: 150, segmentBlockWindow: 100, blockExplorer: blockExplorer)
+    let account = setup.seedAccount()
+
+    let result = try await setup.runner.run(
+      account: account, chain: .ethereum, progress: { _ in })
+
+    #expect(result.windowError == nil)
+    #expect(blockExplorer.recordedNativeCalls.first?.toBlock == 139)
+    #expect(blockExplorer.recordedInternalCalls.first?.toBlock == 139)
+    #expect(setup.chain.recordedFromBlocks == [1, 101])
+    #expect(setup.chain.recordedToBlocks == [100, 139])
+    let state = try await setup.backend.walletSyncState.load(accountId: account.id)
+    #expect(state?.lastSyncedBlockNumber == 139)
+    let checkpoint = try await setup.backend.walletSyncCheckpoints.load(accountId: account.id)
+    #expect(checkpoint?.lastSyncedBlockNumber == 139)
+  }
+
+  @Test
+  func pendingInternalIndexDoesNotCheckpoint() async throws {
+    let blockExplorer = RecordingBlockExplorerClientStub()
+    blockExplorer.setInternal(
+      .failure(
+        WalletSyncError.providerError(
+          stage: "blockscout.internalTransactions", code: 2, message: "Indexing")))
+    let setup = try WindowedRunnerFixture.make(head: 150, blockExplorer: blockExplorer)
+    let account = setup.seedAccount()
+
+    await #expect(throws: WalletSyncError.self) {
+      try await setup.runner.run(account: account, chain: .ethereum, progress: { _ in })
+    }
+
+    #expect(setup.chain.recordedFromBlocks.isEmpty)
+    let state = try await setup.backend.walletSyncState.load(accountId: account.id)
+    #expect(state == nil)
+    let checkpoint = try await setup.backend.walletSyncCheckpoints.load(accountId: account.id)
+    #expect(checkpoint == nil)
+  }
+
   // MARK: - Per-window checkpoint on a mid-scan throw
 
   @Test("A per-window failure surfaces windowError and checkpoints at the 2nd window's end")

@@ -97,6 +97,24 @@ struct DirectRPCChainClientTests {
   }
 
   @Test
+  func rejectsMismatchedReceiptHash() async throws {
+    let client = makeClient { request in
+      (
+        AlchemyTestSupport.okResponse(for: request),
+        Data(
+          #"{"jsonrpc":"2.0","id":1,"result":{"transactionHash":"0xwrong","from":"0xabc","gasUsed":"0x5208","effectiveGasPrice":"0x1","logs":[]}}"#
+            .utf8)
+      )
+    }
+    await #expect(
+      throws: WalletSyncError.providerMalformedResponse(stage: "getTransactionReceipt").attributed(
+        to: .directRPC)
+    ) {
+      try await client.getTransactionReceipt(chain: .ethereum, hash: "0xabc")
+    }
+  }
+
+  @Test
   func populatesReceiptLogs() async throws {
     let client = makeClient { request in
       (
@@ -134,7 +152,7 @@ struct DirectRPCChainClientTests {
 /// Fixtures and the shared response dispatcher for the direct-RPC discovery
 /// tests. The dispatcher inspects each request's JSON-RPC method (and, for
 /// `eth_getLogs`, which topic slot carries the wallet) so one handler can
-/// script an entire discovery round-trip: `eth_blockNumber`, both
+/// script an entire discovery round-trip: `eth_getBlockByNumber`, both
 /// `eth_getLogs` passes, the batched `eth_getBlockByNumber` timestamp
 /// lookup, and the `decimals()`/`symbol()` `eth_call`s.
 enum DirectRPCFixtures {
@@ -240,8 +258,8 @@ enum DirectRPCFixtures {
     else { return (ok, envelope("null")) }
     let params = object["params"] as? [Any]
     switch method {
-    case "eth_blockNumber":
-      return (ok, envelope("\"0x100\""))
+    case "eth_getBlockByNumber":
+      return (ok, envelope(#"{ "number": "0x100" }"#))
     case "eth_getLogs":
       let filter = params?.first as? [String: Any]
       let topics = filter?["topics"] as? [Any]

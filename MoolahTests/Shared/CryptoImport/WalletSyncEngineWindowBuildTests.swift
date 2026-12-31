@@ -47,7 +47,7 @@ struct WalletSyncEngineWindowBuildTests {
     let account = makeCryptoAccount(walletAddress: Self.wallet, chain: .ethereum)
 
     let context = try await engine.fetchNativeContext(
-      account: account, chain: .ethereum, walletAddress: Self.wallet, fromBlock: 50)
+      account: account, chain: .ethereum, walletAddress: Self.wallet, fromBlock: 50, toBlock: 200)
 
     let externalIds = context.nativeRows.map(\.uniqueId)
     #expect(externalIds.contains("0xNAT:external:0"))

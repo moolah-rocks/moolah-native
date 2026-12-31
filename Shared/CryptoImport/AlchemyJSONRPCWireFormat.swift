@@ -187,6 +187,7 @@ enum AlchemyResponseValidator {
 /// that consumes `logs` treats a dropped event the same as an absent
 /// one.
 struct AlchemyTransactionReceiptPayload: Sendable {
+  let transactionHash: String?
   let gasUsed: String
   let effectiveGasPrice: String
   /// EOA that signed the transaction. Decoded raw; lowercased at
@@ -204,6 +205,7 @@ struct AlchemyTransactionReceiptPayload: Sendable {
 
   func toReceipt(hash: String) throws -> AlchemyTransactionReceipt {
     guard
+      transactionHash == nil || transactionHash?.lowercased() == hash.lowercased(),
       let gasUsedValue = HexDecimal.parse(gasUsed),
       let effectiveGasPriceValue = HexDecimal.parse(effectiveGasPrice)
     else {
@@ -235,11 +237,12 @@ struct AlchemyTransactionReceiptPayload: Sendable {
 
 extension AlchemyTransactionReceiptPayload: Decodable {
   private enum CodingKeys: String, CodingKey {
-    case gasUsed, effectiveGasPrice, from, l1Fee, logs
+    case transactionHash, gasUsed, effectiveGasPrice, from, l1Fee, logs
   }
 
   init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
+    transactionHash = try container.decodeIfPresent(String.self, forKey: .transactionHash)
     gasUsed = try container.decode(String.self, forKey: .gasUsed)
     effectiveGasPrice = try container.decode(String.self, forKey: .effectiveGasPrice)
     from = try container.decode(String.self, forKey: .from)

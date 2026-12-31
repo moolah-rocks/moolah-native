@@ -1,24 +1,16 @@
 {
-  "items": [
+  "status": "1",
+  "message": "OK",
+  "result": [
     {
-      "transaction_hash": "0x039e6d039d65a078bdd90df9e27e73efae745e26ddb32fae42ac99e1f1da55c3",
-      "block_number": 21298374,
-      "timestamp": "2024-11-30T05:22:11.000000Z",
+      "blockNumber": "21298374",
+      "timeStamp": "1732944131",
+      "from": "0xD7f9f54194C633F36CCD5F3da84ad4a1c38cB2cB",
+      "to": "0xa4B572eA1B6F734fC88a0a004C5301F8dad54d60",
       "value": "809501222242281153",
-      "index": 12,
-      "success": true,
-      "from": {
-        "hash": "0xD7f9f54194C633F36CCD5F3da84ad4a1c38cB2cB"
-      },
-      "to": {
-        "hash": "0xa4B572eA1B6F734fC88a0a004C5301F8dad54d60"
-      }
+      "isError": "0",
+      "transactionHash": "0x039e6d039d65a078bdd90df9e27e73efae745e26ddb32fae42ac99e1f1da55c3",
+      "index": "12"
     }
-  ],
-  "next_page_params": {
-    "block_number": 21298374,
-    "index": 12,
-    "items_count": 50,
-    "transaction_index": 28
-  }
+  ]
 }

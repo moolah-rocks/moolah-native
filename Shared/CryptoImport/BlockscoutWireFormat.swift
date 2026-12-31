@@ -1,104 +1,137 @@
 // Shared/CryptoImport/BlockscoutWireFormat.swift
 import Foundation
 
-/// Namespace anchor matching the filename so SwiftLint's `file_name`
-/// rule stays satisfied alongside the loose top-level wire-format types
-/// below.
 enum BlockscoutWireFormat {}
 
-/// One page of Blockscout `/api/v2/addresses/{address}/transactions`.
-/// `next_page_params` is an opaque cursor object echoed back as query
-/// items on the next request; `nil` when the last page has been served.
-struct BlockscoutTransactionsPage: Decodable, Sendable {
-  let items: [BlockscoutTransaction]
-  let nextPageParams: BlockscoutPageParams?
+/// A bounded Etherscan-compatible Blockscout response. A successful or
+/// explicitly empty result must carry an array. Pending/error responses
+/// cannot establish a complete history and their rows must not be imported.
+struct BlockscoutRPCPage: Decodable, Sendable {
+  let status: String
+  let message: String
+  let result: [BlockscoutRPCRow]
 }
 
-extension BlockscoutTransactionsPage {
-  init(from decoder: Decoder) throws {
-    let container = try decoder.container(keyedBy: BlockscoutPageCodingKeys.self)
-    self.items = try container.decode([BlockscoutTransaction].self, forKey: .items)
-    self.nextPageParams = try container.decodeIfPresent(
-      BlockscoutPageParams.self, forKey: .nextPageParams)
-  }
-}
-
-/// One page of `/api/v2/addresses/{address}/internal-transactions`.
-struct BlockscoutInternalTxPage: Decodable, Sendable {
-  struct Metadata: Decodable, Sendable {
-    let status: Int
-  }
-
-  let meta: Metadata?
-  let items: [BlockscoutInternalTx]
-  let nextPageParams: BlockscoutPageParams?
-}
-
-extension BlockscoutInternalTxPage {
-  init(from decoder: Decoder) throws {
-    let container = try decoder.container(keyedBy: BlockscoutPageCodingKeys.self)
-    self.meta = try container.decodeIfPresent(Metadata.self, forKey: .meta)
-    self.items = try container.decode([BlockscoutInternalTx].self, forKey: .items)
-    self.nextPageParams = try container.decodeIfPresent(
-      BlockscoutPageParams.self, forKey: .nextPageParams)
-  }
-}
-
-private enum BlockscoutPageCodingKeys: String, CodingKey {
-  case items
-  case meta
-  case nextPageParams = "next_page_params"
-}
-
-/// Opaque pagination cursor. Blockscout echoes these as query
-/// parameters on the next request. Only the fields the client threads
-/// back are decoded; unknown keys are ignored. `blockNumber` is also
-/// used to early-stop pagination once a page predates `fromBlock`.
-struct BlockscoutPageParams: Decodable, Sendable, Hashable {
-  let blockNumber: Int?
-  let index: Int?
-  let itemsCount: Int?
-  let transactionIndex: Int?
-
+extension BlockscoutRPCPage {
   private enum CodingKeys: String, CodingKey {
-    case blockNumber = "block_number"
-    case index
-    case itemsCount = "items_count"
-    case transactionIndex = "transaction_index"
+    case status, message, result
   }
 
-  /// Query items to thread back for the next page. Encodes only the
-  /// non-nil cursor fields, matching what Blockscout returned.
-  var queryItems: [URLQueryItem] {
-    var result: [URLQueryItem] = []
-    if let blockNumber {
-      result.append(.init(name: CodingKeys.blockNumber.rawValue, value: String(blockNumber)))
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    status = try container.decode(String.self, forKey: .status)
+    message = try container.decode(String.self, forKey: .message)
+    if status == "1" || (status == "0" && Self.emptyMessages.contains(message)) {
+      result = try container.decode([BlockscoutRPCRow].self, forKey: .result)
+    } else {
+      result = []
     }
-    if let index {
-      result.append(.init(name: CodingKeys.index.rawValue, value: String(index)))
+  }
+
+  private static let emptyMessages = ["No transactions found", "No internal transactions found"]
+}
+
+/// Shared wire fields of txlist and txlistinternal. Normalizes decimal
+/// quantities, Unix timestamps and the provider's stable internal index.
+struct BlockscoutRPCRow: Decodable, Sendable {
+  let blockNumber: String
+  let timeStamp: String
+  let from: String
+  let to: String
+  let contractAddress: String?
+  let value: String
+  let isError: String
+  let hash: String?
+  let transactionHash: String?
+  let index: String?
+
+  func nativeTransaction() throws -> BlockscoutTransaction {
+    let stage = "blockscout.transactions"
+    guard let hash, !hash.isEmpty else {
+      throw WalletSyncError.providerMalformedResponse(stage: stage)
     }
-    if let itemsCount {
-      result.append(.init(name: CodingKeys.itemsCount.rawValue, value: String(itemsCount)))
+    return BlockscoutTransaction(
+      hash: hash,
+      blockNumber: try parsedBlock(stage: stage),
+      timestamp: try parsedTimestamp(stage: stage),
+      from: BlockscoutAddress(hash: from),
+      to: recipient,
+      value: try parsedValue(stage: stage),
+      status: try parsedSuccess(stage: stage) ? "ok" : "error",
+      result: nil)
+  }
+
+  func internalTransaction() throws -> BlockscoutInternalTx {
+    let stage = "blockscout.internalTransactions"
+    guard let transactionHash, !transactionHash.isEmpty,
+      let index, let ordinal = Int(index), ordinal >= 0
+    else {
+      throw WalletSyncError.providerMalformedResponse(stage: stage)
     }
-    if let transactionIndex {
-      result.append(
-        .init(name: CodingKeys.transactionIndex.rawValue, value: String(transactionIndex)))
+    return BlockscoutInternalTx(
+      transactionHash: transactionHash,
+      blockNumber: try parsedBlock(stage: stage),
+      timestamp: try parsedTimestamp(stage: stage),
+      from: BlockscoutAddress(hash: from),
+      to: recipient,
+      value: try parsedValue(stage: stage),
+      index: ordinal,
+      success: try parsedSuccess(stage: stage))
+  }
+
+  private var recipient: BlockscoutAddress? {
+    let address = to.isEmpty ? contractAddress : to
+    guard let address, !address.isEmpty else { return nil }
+    return BlockscoutAddress(hash: address)
+  }
+
+  private func parsedBlock(stage: String) throws -> Int {
+    guard let block = Int(blockNumber), block >= 0 else {
+      throw WalletSyncError.providerMalformedResponse(stage: stage)
     }
-    return result
+    return block
+  }
+
+  private func parsedTimestamp(stage: String) throws -> String {
+    guard let seconds = Int64(timeStamp), seconds >= 0 else {
+      throw WalletSyncError.providerMalformedResponse(stage: stage)
+    }
+    let date = Date(timeIntervalSince1970: TimeInterval(seconds))
+    guard date <= Date.distantFuture else {
+      throw WalletSyncError.providerMalformedResponse(stage: stage)
+    }
+    return date.ISO8601Format()
+  }
+
+  private func parsedValue(stage: String) throws -> String {
+    guard !value.isEmpty,
+      value.utf8.allSatisfy({ (48...57).contains($0) }),
+      value.drop(while: { $0 == "0" }).count <= 38
+    else {
+      throw WalletSyncError.providerMalformedResponse(stage: stage)
+    }
+    return value
+  }
+
+  private func parsedSuccess(stage: String) throws -> Bool {
+    switch isError {
+    case "0": return true
+    case "1": return false
+    default: throw WalletSyncError.providerMalformedResponse(stage: stage)
+    }
   }
 }
 
-/// Address wrapper — Blockscout returns `{ "hash": "0x…" , … }` for
-/// `from`/`to`. Only `hash` is needed.
-struct BlockscoutAddress: Decodable, Sendable, Hashable {
+/// Normalized address used by the native transfer adapter.
+struct BlockscoutAddress: Sendable, Hashable {
   let hash: String
 }
 
-/// One item from the address `transactions` endpoint. `value` is wei as
+/// Normalized native transaction. `value` is wei as
 /// a decimal string. Success is derived from `status`/`result` so a
 /// reverted tx is still enumerated (it paid gas —
 /// https://github.com/moolah-rocks/moolah-native/issues/919).
-struct BlockscoutTransaction: Decodable, Sendable, Hashable {
+struct BlockscoutTransaction: Sendable, Hashable {
   let hash: String
   let blockNumber: Int
   let timestamp: String?
@@ -107,17 +140,6 @@ struct BlockscoutTransaction: Decodable, Sendable, Hashable {
   let value: String
   let status: String?
   let result: String?
-
-  private enum CodingKeys: String, CodingKey {
-    case hash
-    case blockNumber = "block_number"
-    case timestamp
-    case from
-    case to
-    case value
-    case status
-    case result
-  }
 
   /// `true` unless the receipt status / execution result indicates a
   /// revert. Blockscout uses `status:"ok"|"error"` and a textual
@@ -131,10 +153,10 @@ struct BlockscoutTransaction: Decodable, Sendable, Hashable {
   }
 }
 
-/// One item from the `internal-transactions` endpoint. `index` is
+/// Normalized internal transaction. `index` is
 /// Blockscout's stable per-call ordinal — used to build a deterministic
 /// `externalId` so re-syncs dedup idempotently.
-struct BlockscoutInternalTx: Decodable, Sendable, Hashable {
+struct BlockscoutInternalTx: Sendable, Hashable {
   let transactionHash: String
   let blockNumber: Int
   let timestamp: String?
@@ -144,14 +166,4 @@ struct BlockscoutInternalTx: Decodable, Sendable, Hashable {
   let index: Int
   let success: Bool
 
-  private enum CodingKeys: String, CodingKey {
-    case transactionHash = "transaction_hash"
-    case blockNumber = "block_number"
-    case timestamp
-    case from
-    case to
-    case value
-    case index
-    case success
-  }
 }

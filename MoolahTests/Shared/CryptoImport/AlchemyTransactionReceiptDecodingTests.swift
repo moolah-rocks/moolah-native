@@ -64,6 +64,20 @@ struct AlchemyTransactionReceiptDecodingTests {
   }
 
   @Test
+  func mismatchedReceiptHashFailsDecoding() async throws {
+    let fixture = try AlchemyTestSupport.loadFixture("eth-receipt-simple-send")
+    let client = AlchemyTestSupport.makeClient { request in
+      (AlchemyTestSupport.okResponse(for: request), fixture)
+    }
+    await #expect(
+      throws: WalletSyncError.providerMalformedResponse(stage: "getTransactionReceipt").attributed(
+        to: .alchemy)
+    ) {
+      try await client.getTransactionReceipt(chain: .ethereum, hash: "0xwrong")
+    }
+  }
+
+  @Test
   func nullResultEnvelopeMapsToProviderMalformedResponse() async throws {
     let payload = Data(
       """

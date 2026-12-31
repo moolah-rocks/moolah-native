@@ -107,6 +107,17 @@ struct RoutingChainDataClientTests {
   }
 
   @Test
+  func safeHeadFollowsRouteAndResolvedClientSurvivesInvalidation() async throws {
+    let harness = makeHarness(alchemyKeyPresent: { true })
+    let direct = await harness.routing.client(for: .optimism)
+    #expect(try await harness.routing.safeHead(chain: .ethereum) == 200_000_000)
+    #expect(try await harness.routing.safeHead(chain: .optimism) == 150_000_000)
+    await harness.routing.invalidate(customEndpoints: [])
+    #expect(try await harness.routing.safeHead(chain: .optimism) == 200_000_000)
+    #expect(try await direct.safeHead(chain: .optimism) == 150_000_000)
+  }
+
+  @Test
   func receiptsFollowTheSameRoutingAsTransfers() async throws {
     let harness = makeHarness(alchemyKeyPresent: { true })
 
@@ -206,6 +217,10 @@ private final class RecordingChainDataClient: @unchecked Sendable {
 extension RecordingChainDataClient: ChainDataClient {
   func currentHead(chain: ChainConfig) async throws -> UInt64? {
     nil
+  }
+
+  func safeHead(chain: ChainConfig) async throws -> UInt64 {
+    label == "alchemy" ? 200_000_000 : 150_000_000
   }
 
   func getAssetTransfers(

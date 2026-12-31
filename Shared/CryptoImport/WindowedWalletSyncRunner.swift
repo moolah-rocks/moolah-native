@@ -2,7 +2,7 @@
 import Foundation
 
 /// Per-account runner for the resumable, determinate direct-RPC wallet
-/// sync. Where `WalletSyncEngine.build` does one unbounded scan-to-head and
+/// sync. Where `WalletSyncEngine.build` does one bounded scan-to-safe-head and
 /// hands a single watermark to the apply pass, this runner slices
 /// `[from, head]` into fixed block windows and, for each window, scans →
 /// builds → applies → checkpoints as a unit, publishing determinate
@@ -72,7 +72,6 @@ final class WindowedWalletSyncRunner {
   }
 
   private let engine: WalletSyncEngine
-  private let chainClient: any ChainDataClient
   private let applyEngine: WalletApplyEngine
   /// Number of blocks each scan-apply-checkpoint window covers. Coarser
   /// than the direct-RPC client's internal `eth_getLogs` sub-batching
@@ -94,12 +93,10 @@ final class WindowedWalletSyncRunner {
 
   init(
     engine: WalletSyncEngine,
-    chainClient: any ChainDataClient,
     applyEngine: WalletApplyEngine,
     segmentBlockWindow: UInt64 = WindowedWalletSyncRunner.defaultSegmentBlockWindow
   ) {
     self.engine = engine
-    self.chainClient = chainClient
     self.applyEngine = applyEngine
     self.segmentBlockWindow = segmentBlockWindow
   }
@@ -134,10 +131,21 @@ final class WindowedWalletSyncRunner {
     chain: ChainConfig,
     progress: @MainActor (WalletSyncProgress) -> Void
   ) async throws -> RunResult {
+    let resolved = await engine.resolvingProvider(for: chain)
+    let runner = WindowedWalletSyncRunner(
+      engine: resolved, applyEngine: applyEngine, segmentBlockWindow: segmentBlockWindow)
+    return try await runner.runResolved(account: account, chain: chain, progress: progress)
+  }
+
+  private func runResolved(
+    account: Account,
+    chain: ChainConfig,
+    progress: @MainActor (WalletSyncProgress) -> Void
+  ) async throws -> RunResult {
     // A provider with no block-range head (Alchemy's higher-level transfer
     // API) can't be windowed — bail so the caller runs the single-shot
     // path. Nothing has been read or written yet, so this is a clean no-op.
-    guard let head = try await chainClient.currentHead(chain: chain) else {
+    guard let safeHead = try await engine.currentHead(chain: chain) else {
       return RunResult(genuinelyNew: [], didWindowedScan: false)
     }
     // Bail before any further I/O if the task was cancelled during the head
@@ -147,7 +155,9 @@ final class WindowedWalletSyncRunner {
     // Validate up front (mirrors `build`) so a malformed account throws
     // before any window work rather than force-unwrapping a nil address.
     let walletAddress = try engine.validatedWalletAddress(for: account)
-    let from = try await engine.resolveFromBlock(for: account, chain: chain)
+    let priorBlock = try await engine.resolvePriorBlock(for: account)
+    let from = WalletSyncEngine.startBlock(priorBlock: priorBlock, chain: chain)
+    let head = try await engine.boundedHead(chain: chain, chainSafeHead: safeHead)
     try Task.checkCancellation()
 
     // Already caught up (or a reorg-window that sits above head): the scan
@@ -167,9 +177,8 @@ final class WindowedWalletSyncRunner {
     // means `apply`'s persist/dedup/rules stages are all no-ops — the only
     // durable effect is the watermark refresh — so a throw here (or the
     // cancellation check just before it) leaves nothing half-written.
-    guard from <= head else {
+    guard from <= head, priorBlock <= head else {
       try Task.checkCancellation()
-      let priorBlock = try await engine.resolvePriorBlock(for: account)
       let input = WalletApplyEngine.AccountInput(
         account: account, headBlockNumber: priorBlock, candidates: [])
       _ = try await applyEngine.apply(perAccount: [input])
@@ -180,7 +189,7 @@ final class WindowedWalletSyncRunner {
     // Fetch the native context once for the whole range; each window takes
     // the slice of `nativeRows` whose block falls inside it.
     let context = try await engine.fetchNativeContext(
-      account: account, chain: chain, walletAddress: walletAddress, fromBlock: from)
+      account: account, chain: chain, walletAddress: walletAddress, fromBlock: from, toBlock: head)
 
     // Seed progress at 0 so the UI starts a determinate bar immediately
     // rather than jumping to the first window's fraction.
@@ -201,7 +210,8 @@ final class WindowedWalletSyncRunner {
           chain: chain,
           walletAddress: walletAddress,
           window: window,
-          context: context)
+          context: context,
+          priorBlock: priorBlock)
         genuinelyNew.append(contentsOf: persisted)
 
         progress(
@@ -256,19 +266,20 @@ final class WindowedWalletSyncRunner {
     chain: ChainConfig,
     walletAddress: String,
     window: WalletSyncWindow,
-    context: WalletSyncNativeContext
+    context: WalletSyncNativeContext,
+    priorBlock: UInt64 = 0
   ) async throws -> [Transaction] {
     let build = try await engine.buildWindow(
       account: account,
       chain: chain,
       walletAddress: walletAddress,
       window: window.from...window.to,
-      headForRecord: window.to,
+      headForRecord: max(priorBlock, window.to),
       nativeRowsInWindow: WalletSyncWindowMath.partition(context.nativeRows, into: window),
       signedGasTxs: WalletSyncWindowMath.partition(context.signedGasTxs, into: window),
       prefetchedReceipts: context.prefetchedReceipts)
     let input = WalletApplyEngine.AccountInput(
-      account: account, headBlockNumber: window.to, candidates: build.candidates)
+      account: account, headBlockNumber: build.headBlockNumber, candidates: build.candidates)
     return try await applyEngine.apply(perAccount: [input])
   }
 }

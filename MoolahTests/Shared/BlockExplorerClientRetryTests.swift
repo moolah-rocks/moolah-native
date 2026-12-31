@@ -74,7 +74,7 @@ struct BlockExplorerClientRetryTests {
   }
 
   private static let emptyPage = Data(
-    #"{"items":[],"next_page_params":null}"#.utf8)
+    #"{"status":"0","message":"No transactions found","result":[]}"#.utf8)
 
   @Test
   func transientTimeoutIsRetriedThenSucceeds() async throws {
@@ -91,7 +91,7 @@ struct BlockExplorerClientRetryTests {
       retryPolicy: HTTPRetryPolicy(),
       sleeper: { _ in })
     let txs = try await client.nativeTransactions(
-      chain: .ethereum, walletAddress: "0xabc", fromBlock: 0)
+      chain: .ethereum, walletAddress: "0xabc", fromBlock: 0, toBlock: 200_000_000)
     #expect(txs.isEmpty)
     #expect(script.calls == 2)
   }
@@ -111,7 +111,7 @@ struct BlockExplorerClientRetryTests {
       sleeper: { _ in })
     await #expect(throws: WalletSyncError.self) {
       _ = try await client.nativeTransactions(
-        chain: .ethereum, walletAddress: "0xabc", fromBlock: 0)
+        chain: .ethereum, walletAddress: "0xabc", fromBlock: 0, toBlock: 200_000_000)
     }
     #expect(script.calls == 1)
   }
@@ -131,7 +131,7 @@ struct BlockExplorerClientRetryTests {
       retryPolicy: HTTPRetryPolicy(honorsRetryAfterInPlace: true),
       sleeper: { _ in })
     let txs = try await client.nativeTransactions(
-      chain: .ethereum, walletAddress: "0xabc", fromBlock: 0)
+      chain: .ethereum, walletAddress: "0xabc", fromBlock: 0, toBlock: 200_000_000)
     #expect(txs.isEmpty)
     #expect(script.calls == 2)
   }
@@ -151,7 +151,7 @@ struct BlockExplorerClientRetryTests {
       retryPolicy: HTTPRetryPolicy(),
       sleeper: { _ in })
     let txs = try await client.nativeTransactions(
-      chain: .ethereum, walletAddress: "0xabc", fromBlock: 0)
+      chain: .ethereum, walletAddress: "0xabc", fromBlock: 0, toBlock: 200_000_000)
     #expect(txs.isEmpty)
     #expect(script.calls == 2)
   }
@@ -169,7 +169,7 @@ struct BlockExplorerClientRetryTests {
       sleeper: { _ in })
     await #expect(throws: CancellationError.self) {
       _ = try await client.nativeTransactions(
-        chain: .ethereum, walletAddress: "0xabc", fromBlock: 0)
+        chain: .ethereum, walletAddress: "0xabc", fromBlock: 0, toBlock: 200_000_000)
     }
     #expect(script.calls == 1)
   }
@@ -191,7 +191,7 @@ struct BlockExplorerClientRetryTests {
       sleeper: { _ in })
     do {
       _ = try await client.nativeTransactions(
-        chain: .ethereum, walletAddress: "0xabc", fromBlock: 0)
+        chain: .ethereum, walletAddress: "0xabc", fromBlock: 0, toBlock: 200_000_000)
       Issue.record("expected a thrown error")
     } catch let error as WalletSyncError {
       guard case .rateLimited = error.kind else {
@@ -219,7 +219,7 @@ struct BlockExplorerClientRetryTests {
       sleeper: { _ in })
     do {
       _ = try await client.nativeTransactions(
-        chain: .ethereum, walletAddress: "0xabc", fromBlock: 0)
+        chain: .ethereum, walletAddress: "0xabc", fromBlock: 0, toBlock: 200_000_000)
       Issue.record("expected a thrown error")
     } catch let error as WalletSyncError {
       guard

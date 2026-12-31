@@ -43,6 +43,11 @@ struct WalletSyncEngineBlockscoutTests {
           rawContract: .init(address: "0xtoken", decimal: "0x6", rawValue: "0xf4240"),
           metadata: .init(blockTimestamp: "2024-09-12T12:00:00.000000Z"), blockNum: "0x65"),
       ]))
+    alchemy.setReceiptResponse(
+      .receipt(
+        AlchemyTransactionReceipt(
+          hash: "0xNAT", gasUsed: 21_000, effectiveGasPrice: 1_000_000_000, from: wallet
+        )), for: "0xNAT")
     let blockscout = RecordingBlockExplorerClientStub()
     blockscout.setNative(
       .txs([
@@ -144,5 +149,69 @@ struct WalletSyncEngineBlockscoutTests {
 
     #expect(blockscout.recordedNativeCalls.first?.fromBlock == 68)  // 100 - 32
     #expect(blockscout.recordedInternalCalls.first?.fromBlock == 68)  // 100 - 32
+  }
+  @Test(arguments: ChainConfig.all)
+  func singleShotBoundsAllSourcesToExplorerHead(chain: ChainConfig) async throws {
+    let start = chain.earliestScannableBlock
+    let alchemy = RecordingAlchemyClientStub()
+    alchemy.setSafeHead(start + 150)
+    alchemy.setTransfersResponse(.transfers([]))
+    let blockscout = RecordingBlockExplorerClientStub()
+    blockscout.setIndexedHead(start + 140)
+    let engine = makeEngine(alchemy: alchemy, blockExplorer: blockscout)
+    let account = makeCryptoAccount(walletAddress: "0xabc", chain: chain)
+    let result = try await engine.build(account: account, chain: chain)
+    #expect(blockscout.recordedNativeCalls.first?.fromBlock == start)
+    #expect(blockscout.recordedNativeCalls.first?.toBlock == start + 139)
+    #expect(blockscout.recordedInternalCalls.first?.toBlock == start + 139)
+    #expect(alchemy.recordedCalls.first?.toBlock == start + 139)
+    #expect(result.headBlockNumber == start + 139)
+  }
+
+  @Test(arguments: ChainConfig.all)
+  func singleShotBoundsAllSourcesToChainSafeHead(chain: ChainConfig) async throws {
+    let head = chain.earliestScannableBlock + 100
+    let alchemy = RecordingAlchemyClientStub()
+    alchemy.setSafeHead(head)
+    alchemy.setTransfersResponse(.transfers([]))
+    let blockscout = RecordingBlockExplorerClientStub()
+    blockscout.setIndexedHead(head + 50)
+    let engine = makeEngine(alchemy: alchemy, blockExplorer: blockscout)
+    let result = try await engine.build(
+      account: makeCryptoAccount(walletAddress: "0xabc", chain: chain), chain: chain)
+    #expect(blockscout.recordedNativeCalls.first?.toBlock == head)
+    #expect(blockscout.recordedInternalCalls.first?.toBlock == head)
+    #expect(alchemy.recordedCalls.first?.toBlock == head)
+    #expect(result.headBlockNumber == head)
+  }
+
+  @Test
+  func signedTransactionReceiptFailurePreventsCheckpoint() async throws {
+    let wallet = "0xwallet"
+    let alchemy = RecordingAlchemyClientStub()
+    alchemy.setTransfersResponse(.transfers([]))
+    alchemy.setReceiptResponse(
+      .failure(WalletSyncError.network(underlyingDescription: "offline")), for: "0xapprove")
+    let blockscout = RecordingBlockExplorerClientStub()
+    blockscout.setNative(
+      .txs([
+        BlockscoutTransaction(
+          hash: "0xapprove", blockNumber: 100, timestamp: "2024-09-12T12:00:00Z",
+          from: .init(hash: wallet), to: .init(hash: "0xcontract"), value: "0",
+          status: "ok", result: "success")
+      ]))
+    let engine = makeEngine(alchemy: alchemy, blockExplorer: blockscout)
+    let account = makeCryptoAccount(walletAddress: wallet, chain: .ethereum)
+    await #expect(throws: WalletSyncError.self) {
+      try await engine.build(account: account, chain: .ethereum)
+    }
+
+    alchemy.setReceiptResponse(
+      .receipt(
+        AlchemyTransactionReceipt(
+          hash: "0xapprove", gasUsed: 21_000, effectiveGasPrice: 1_000_000_000, from: wallet
+        )), for: "0xapprove")
+    let result = try await engine.build(account: account, chain: .ethereum)
+    #expect(result.candidates.first?.transaction.legs.first?.externalId == "0xapprove:gas")
   }
 }

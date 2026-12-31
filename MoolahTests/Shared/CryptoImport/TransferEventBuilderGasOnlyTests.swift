@@ -87,7 +87,7 @@ struct TransferEventBuilderGasOnlyTests {
   }
 
   @Test
-  func gasOnlyHashWhoseReceiptFailsProducesNoTransactionAndDoesNotThrow() async throws {
+  func gasOnlyHashWhoseReceiptFailsPreventsCheckpoint() async throws {
     let account = makeCryptoAccount(walletAddress: wallet, chain: .ethereum)
     let origin = makeWalletImportOrigin(for: account.id)
     let alchemy = RecordingAlchemyClientStub()
@@ -99,13 +99,13 @@ struct TransferEventBuilderGasOnlyTests {
       discovery: makeDiscoverySubject().service,
       alchemy: alchemy)
 
-    let built = try await TransferEventBuilder().build(
-      transfers: [],
-      account: account,
-      services: services,
-      importOrigin: origin,
-      signedGasTxs: [SignedGasTx(hash: hash, blockTimestamp: Date(), blockNumber: 100)])
-
-    #expect(built.isEmpty)
+    await #expect(throws: WalletSyncError.self) {
+      try await TransferEventBuilder().build(
+        transfers: [],
+        account: account,
+        services: services,
+        importOrigin: origin,
+        signedGasTxs: [SignedGasTx(hash: hash, blockTimestamp: Date(), blockNumber: 100)])
+    }
   }
 }
