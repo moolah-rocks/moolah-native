@@ -67,6 +67,18 @@ struct SyncedAccountHeaderLogicTests {
     #expect(label == "Never synced")
   }
 
+  @Test
+  func firstSyncWaitingForBlockscoutIndexingHasWaitingCaption() {
+    let state = WalletSyncState(
+      id: UUID(), lastSyncedBlockNumber: 100, lastSyncedAt: .distantPast,
+      lastError: .blockscoutIndexingPending)
+    #expect(
+      SyncedAccountHeaderLogic.lastSyncedText(state: state, now: Date()) == "Waiting for indexing")
+    #expect(
+      SyncedAccountHeaderLogic.errorCaption(for: state, account: cryptoAccount)
+        == "Blockscout is still indexing transactions. Sync will resume when they are ready.")
+  }
+
   // MARK: - Sync-now enabled state
 
   @Test("Sync-now button enabled when account is not in flight and a credential is configured")

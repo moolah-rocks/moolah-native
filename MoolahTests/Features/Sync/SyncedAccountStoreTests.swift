@@ -27,7 +27,7 @@ struct SyncedAccountStoreTests {
   /// Bundle returned from `makeStore` so tests can reach the store
   /// under test plus every collaborator they need to assert against
   /// without re-deriving them from the store's storage.
-  private struct Fixture {
+  struct Fixture {
     let store: SyncedAccountStore
     let backend: CloudKitBackend
     let database: DatabaseQueue
@@ -40,11 +40,12 @@ struct SyncedAccountStoreTests {
   /// only piece stubbed; Stage 9's tests are about the orchestrator's
   /// triggers + scenePhase + cancellation contract, not the build phase
   /// itself (covered by `WalletSyncEngineTests`).
-  private func makeStore(
+  func makeStore(
     clock: @escaping @Sendable () -> Date = { Self.pinnedNow },
     staleThreshold: TimeInterval = 86_400,
     timerInterval: Duration = .seconds(3_600),
-    maxConcurrentBuilds: Int = 4
+    maxConcurrentBuilds: Int = 4,
+    blockExplorer: RecordingBlockExplorerClientStub = BlockExplorerTestDoubles.empty
   ) throws -> Fixture {
     let (backend, database) = try TestBackend.create()
     let alchemy = RecordingAlchemyClientStub()
@@ -58,7 +59,7 @@ struct SyncedAccountStoreTests {
     let checkpoints = InMemoryWalletSyncCheckpointRepository()
     let walletSyncEngine = WalletSyncEngine(
       alchemy: alchemy,
-      blockExplorer: BlockExplorerTestDoubles.empty,
+      blockExplorer: blockExplorer,
       discovery: discovery,
       walletSyncState: backend.walletSyncState,
       checkpoints: checkpoints,
@@ -97,7 +98,7 @@ struct SyncedAccountStoreTests {
   /// Seeds a crypto account directly into GRDB so `accounts.fetchAll()`
   /// returns it on the next call. Skips opening-balance work (none of
   /// the orchestration tests assert on balance state).
-  private func seedCryptoAccount(
+  func seedCryptoAccount(
     in database: DatabaseQueue,
     walletAddress: String = "0x" + String(UUID().uuidString.prefix(40)),
     chain: ChainConfig = .ethereum,

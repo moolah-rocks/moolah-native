@@ -185,6 +185,81 @@ struct WalletSyncEngineBlockscoutTests {
     #expect(result.headBlockNumber == head)
   }
 
+}
+
+extension WalletSyncEngineBlockscoutTests {
+  @Test
+  func singleShotImportsOnlyThroughIndexedInternalPrefix() async throws {
+    let wallet = "0xabc"
+    let alchemy = RecordingAlchemyClientStub()
+    alchemy.setSafeHead(200)
+    alchemy.setTransfersResponse(
+      .transfers([
+        makeAlchemyTransfer(
+          hash: "0xerc20before", from: "0xother", to: wallet, category: .erc20,
+          contractAddress: "0xtoken", decimalsHex: "0x12", blockNum: "0x63"),
+        makeAlchemyTransfer(
+          hash: "0xerc20after", from: "0xother", to: wallet, category: .erc20,
+          contractAddress: "0xtoken", decimalsHex: "0x12", blockNum: "0x65"),
+      ]))
+    let blockscout = RecordingBlockExplorerClientStub()
+    blockscout.setPendingInternalBlock(100)
+    blockscout.setInternal(
+      .txs([
+        BlockscoutInternalTx(
+          transactionHash: "0xinternalbefore", blockNumber: 75,
+          timestamp: "2024-09-12T12:00:00Z", from: .init(hash: "0xother"),
+          to: .init(hash: wallet), value: "100", index: 1, success: true),
+        BlockscoutInternalTx(
+          transactionHash: "0xinternalafter", blockNumber: 120,
+          timestamp: "2024-09-12T12:00:00Z", from: .init(hash: "0xother"),
+          to: .init(hash: wallet), value: "100", index: 1, success: true),
+      ]))
+    let engine = makeEngine(alchemy: alchemy, blockExplorer: blockscout)
+    let account = makeCryptoAccount(walletAddress: wallet, chain: .ethereum)
+
+    let result = try await engine.build(account: account, chain: .ethereum)
+    #expect(result.headBlockNumber == 99)
+    #expect(result.isIndexingPending)
+    #expect(blockscout.recordedNativeCalls.first?.toBlock == 99)
+    #expect(alchemy.recordedCalls.first?.toBlock == 99)
+    let ids = result.candidates.flatMap { $0.transaction.legs.map(\.externalId) }
+    #expect(ids.contains("0xinternalbefore:internal:1"))
+    #expect(ids.contains { $0?.hasPrefix("0xerc20before:") == true })
+    #expect(ids.count == 2)
+  }
+
+  @Test
+  func singleShotPendingFirstBlockPreservesPriorCheckpoint() async throws {
+    let alchemy = RecordingAlchemyClientStub()
+    alchemy.setSafeHead(200)
+    let blockscout = RecordingBlockExplorerClientStub()
+    let syncState = RecordingWalletSyncStateRepository()
+    let account = makeCryptoAccount(walletAddress: "0xabc", chain: .ethereum)
+    syncState.seed(
+      WalletSyncState(
+        id: account.id, lastSyncedBlockNumber: 150, lastSyncedAt: .distantPast, lastError: nil))
+    blockscout.setPendingInternalBlock(118)  // First block in the 32-block overlap.
+    let engine = makeEngine(alchemy: alchemy, blockExplorer: blockscout, syncState: syncState)
+
+    let result = try await engine.build(account: account, chain: .ethereum)
+    #expect(result.headBlockNumber == 150)
+    #expect(result.isIndexingPending)
+    #expect(result.candidates.isEmpty)
+    #expect(blockscout.recordedNativeCalls.isEmpty)
+    #expect(alchemy.recordedCalls.isEmpty)
+
+    syncState.seed(
+      WalletSyncState(
+        id: account.id, lastSyncedBlockNumber: 150, lastSyncedAt: .distantPast,
+        lastError: .blockscoutIndexingPending))
+    blockscout.setIndexedHead(140)
+    let lagging = try await engine.build(account: account, chain: .ethereum)
+    #expect(lagging.headBlockNumber == 150)
+    #expect(lagging.isIndexingPending)
+    #expect(alchemy.recordedCalls.isEmpty)
+  }
+
   @Test
   func signedTransactionReceiptFailurePreventsCheckpoint() async throws {
     let wallet = "0xwallet"

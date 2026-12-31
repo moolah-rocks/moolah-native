@@ -27,6 +27,7 @@ final class WalletApplyEngine {
     let account: Account
     let headBlockNumber: UInt64
     let candidates: [BuiltTransaction]
+    var isIndexingPending = false
   }
 
   private let transactions: any TransactionRepository
@@ -294,11 +295,16 @@ final class WalletApplyEngine {
     let now = clock()
     for input in perAccount {
       do {
+        // Keep partial scans eligible for retry; the block watermark
+        // still advances past every fully applied transaction.
+        let prior =
+          input.isIndexingPending
+          ? try await walletSyncState.load(accountId: input.account.id) : nil
         let state = WalletSyncState(
           id: input.account.id,
           lastSyncedBlockNumber: input.headBlockNumber,
-          lastSyncedAt: now,
-          lastError: nil)
+          lastSyncedAt: input.isIndexingPending ? prior?.lastSyncedAt ?? .distantPast : now,
+          lastError: input.isIndexingPending ? .blockscoutIndexingPending : nil)
         try await walletSyncState.save(state)
 
         try await checkpoints.raiseToMax(

@@ -160,44 +160,50 @@ final class WindowedWalletSyncRunner {
     let head = try await engine.boundedHead(chain: chain, chainSafeHead: safeHead)
     try Task.checkCancellation()
 
-    // Already caught up (or a reorg-window that sits above head): the scan
-    // range `[from, head]` is empty, so skip straight to done — but still
-    // refresh `lastSyncedAt` so the account doesn't stay perpetually stale
-    // and re-trigger every cycle. `from` can exceed a freshly-observed
-    // `head` when a peer's synced checkpoint is ahead of this provider's
-    // reported head. Mirror the single-shot path, which stamps
-    // `lastSyncedAt = now` while keeping `lastSyncedBlockNumber` at the prior
-    // checkpoint: apply an EMPTY input whose `headBlockNumber` is the RAW
-    // prior checkpoint (`resolvePriorBlock`, NOT the reorg-subtracted `from`,
-    // which is below head here). `WalletApplyEngine.updateSyncState` writes
-    // `lastSyncedBlockNumber = headBlockNumber` directly, so passing the prior
-    // checkpoint keeps the block from being lowered while still stamping a
-    // fresh `lastSyncedAt`; `priorBlock >= the stored watermark` (it is a
-    // `max`), so it can only hold or raise, never regress. `candidates: []`
-    // means `apply`'s persist/dedup/rules stages are all no-ops — the only
-    // durable effect is the watermark refresh — so a throw here (or the
-    // cancellation check just before it) leaves nothing half-written.
+    // The explorer can lag the prior checkpoint or have no complete
+    // internal-transaction prefix yet. Record a successful no-progress
+    // cycle while preserving the prior checkpoint in either case.
     guard from <= head, priorBlock <= head else {
-      try Task.checkCancellation()
-      let input = WalletApplyEngine.AccountInput(
-        account: account, headBlockNumber: priorBlock, candidates: [])
-      _ = try await applyEngine.apply(perAccount: [input])
-      progress(.scanning(fraction: 1.0))
-      return RunResult(genuinelyNew: [], didWindowedScan: true)
+      let pending = try await engine.isWaitingForIndexing(accountId: account.id)
+      return try await finishWithoutProgress(
+        account: account,
+        priorBlock: priorBlock,
+        progress: progress,
+        isIndexingPending: pending)
     }
+    let nativeContext = try await engine.fetchNativeContext(
+      chain: chain, walletAddress: walletAddress, fromBlock: from, toBlock: head)
+    try Task.checkCancellation()
+    guard let context = nativeContext, context.throughBlock >= priorBlock else {
+      return try await finishWithoutProgress(
+        account: account,
+        priorBlock: priorBlock,
+        progress: progress,
+        isIndexingPending: true)
+    }
+    return try await scanIndexedWindows(
+      account: account, chain: chain, context: context, priorBlock: priorBlock, progress: progress)
+  }
 
-    // Fetch the native context once for the whole range; each window takes
-    // the slice of `nativeRows` whose block falls inside it.
-    let context = try await engine.fetchNativeContext(
-      account: account, chain: chain, walletAddress: walletAddress, fromBlock: from, toBlock: head)
+  private func scanIndexedWindows(
+    account: Account,
+    chain: ChainConfig,
+    context: WalletSyncNativeContext,
+    priorBlock: UInt64,
+    progress: @MainActor (WalletSyncProgress) -> Void
+  ) async throws -> RunResult {
+    let walletAddress = try engine.validatedWalletAddress(for: account)
+    let from = WalletSyncEngine.startBlock(priorBlock: priorBlock, chain: chain)
+    let indexedHead = context.throughBlock
 
     // Seed progress at 0 so the UI starts a determinate bar immediately
     // rather than jumping to the first window's fraction.
-    progress(.scanning(fraction: WalletSyncWindowMath.fraction(pos: from, from: from, head: head)))
+    progress(
+      .scanning(fraction: WalletSyncWindowMath.fraction(pos: from, from: from, head: indexedHead)))
 
     var genuinelyNew: [Transaction] = []
     let windows = WalletSyncWindowMath.windows(
-      from: from, head: head, size: segmentBlockWindow)
+      from: from, head: indexedHead, size: segmentBlockWindow)
     for window in windows {
       do {
         // Honour cancellation at the window boundary: everything applied so
@@ -217,7 +223,7 @@ final class WindowedWalletSyncRunner {
         progress(
           .scanning(
             fraction: WalletSyncWindowMath.fraction(
-              pos: window.to, from: from, head: head)))
+              pos: window.to, from: from, head: indexedHead)))
       } catch is CancellationError {
         // Cooperative cancellation mid-scan: NOT an error (no `windowError`,
         // so the caller writes no `lastError`), but the windows already
@@ -242,6 +248,23 @@ final class WindowedWalletSyncRunner {
     }
 
     return RunResult(genuinelyNew: genuinelyNew, didWindowedScan: true)
+  }
+
+  private func finishWithoutProgress(
+    account: Account,
+    priorBlock: UInt64,
+    progress: @MainActor (WalletSyncProgress) -> Void,
+    isIndexingPending: Bool = false
+  ) async throws -> RunResult {
+    try Task.checkCancellation()
+    let input = WalletApplyEngine.AccountInput(
+      account: account,
+      headBlockNumber: priorBlock,
+      candidates: [],
+      isIndexingPending: isIndexingPending)
+    _ = try await applyEngine.apply(perAccount: [input])
+    progress(.scanning(fraction: 1.0))
+    return RunResult(genuinelyNew: [], didWindowedScan: true)
   }
 
   /// Builds and applies ONE window, returning the transactions the apply
@@ -279,7 +302,10 @@ final class WindowedWalletSyncRunner {
       signedGasTxs: WalletSyncWindowMath.partition(context.signedGasTxs, into: window),
       prefetchedReceipts: context.prefetchedReceipts)
     let input = WalletApplyEngine.AccountInput(
-      account: account, headBlockNumber: build.headBlockNumber, candidates: build.candidates)
+      account: account,
+      headBlockNumber: build.headBlockNumber,
+      candidates: build.candidates,
+      isIndexingPending: context.isIndexingPending)
     return try await applyEngine.apply(perAccount: [input])
   }
 }

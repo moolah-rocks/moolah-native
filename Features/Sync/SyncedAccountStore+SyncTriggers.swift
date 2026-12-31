@@ -157,8 +157,12 @@ extension SyncedAccountStore {
       // stale-timer / scene-active path provider-neutral.
       guard source(for: account) != nil else { return false }
       if includeNonStale { return true }
-      let lastSyncedAt = statePerAccount[account.id]?.lastSyncedAt ?? .distantPast
-      return now.timeIntervalSince(lastSyncedAt) >= staleThreshold
+      let state = statePerAccount[account.id]
+      let lastSyncedAt = state?.lastSyncedAt ?? .distantPast
+      let threshold =
+        state?.lastError?.isBlockscoutIndexingPending == true
+        ? min(staleThreshold, 3_600) : staleThreshold
+      return now.timeIntervalSince(lastSyncedAt) >= threshold
     }
   }
 }

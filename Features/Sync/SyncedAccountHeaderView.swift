@@ -111,8 +111,7 @@ struct SyncedAccountHeaderView: View {
     #endif
   }
 
-  /// Per-account error caption (red), or `nil` when the most recent
-  /// build phase succeeded.
+  /// Per-account error or pending-indexing caption.
   private var errorCaption: String? {
     SyncedAccountHeaderLogic.errorCaption(for: syncState, account: account)
   }
@@ -276,16 +275,13 @@ extension SyncedAccountHeaderView {
     .accessibilityIdentifier(UITestIdentifiers.WalletAccountHeader.missingApiKeyHint)
   }
 
-  /// Inline error caption rendered when `WalletSyncState.lastError`
-  /// is non-nil. Red `.caption`.
+  /// Pending indexing is an informational caption; failures use red.
   private func errorCaptionView(_ caption: String) -> some View {
-    Text(caption)
+    let pending = syncState?.lastError?.isBlockscoutIndexingPending == true
+    return Text(caption)
       .font(.caption)
-      .foregroundStyle(.red)
-      // Sighted users get the error affordance from the red colour;
-      // give VoiceOver the same signal since the message text itself
-      // carries no "error" marker.
-      .accessibilityLabel("Error: \(caption)")
+      .foregroundStyle(pending ? Color.secondary : Color.red)
+      .accessibilityLabel(pending ? caption : "Error: \(caption)")
       .accessibilityIdentifier(UITestIdentifiers.WalletAccountHeader.errorCaption)
   }
 

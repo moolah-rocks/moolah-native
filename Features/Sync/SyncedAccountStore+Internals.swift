@@ -204,7 +204,8 @@ extension SyncedAccountStore {
       let input = WalletApplyEngine.AccountInput(
         account: account,
         headBlockNumber: built.headBlockNumber,
-        candidates: built.candidates)
+        candidates: built.candidates,
+        isIndexingPending: built.isIndexingPending)
       return .success(input)
     } catch is CancellationError {
       // Cooperative cancellation — never write a half-resolved row.
