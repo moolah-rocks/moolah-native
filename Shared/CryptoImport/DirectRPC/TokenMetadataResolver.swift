@@ -64,18 +64,16 @@ actor TokenMetadataResolver {
 
   /// Resolves `decimals()`/`symbol()` for `contract`, case-insensitively
   /// cached by address. Returns `nil` when `decimals()` reverts, returns an
-  /// empty/malformed/out-of-range result, or the lookup fails transiently
-  /// (rate limit/network/cancellation) — the caller can't scale that
-  /// token's raw transfer amounts, so it drops the token's rows rather than
-  /// guessing. Only a *permanent* failure is cached; a transient one is
-  /// retried on the next `metadata(for:)` call naming the same contract.
-  func metadata(for contract: String) async -> Metadata? {
+  /// empty/malformed/out-of-range result. A transient lookup failure
+  /// propagates to prevent a scan checkpoint from advancing past missing
+  /// transfers. Only permanent failures are cached.
+  func metadata(for contract: String) async throws -> Metadata? {
     let key = contract.lowercased()
     if let cached = cache[key] {
       return cached
     }
     if let pending = inFlight[key] {
-      return await pending.value.metadata
+      return try await pending.value.get()
     }
     let rpc = self.rpc
     let task = Task { await Self.resolve(rpc: rpc, contract: key) }
@@ -85,7 +83,7 @@ actor TokenMetadataResolver {
     if !outcome.isTransientFailure {
       cache[key] = outcome.metadata
     }
-    return outcome.metadata
+    return try outcome.get()
   }
 
   /// Outcome of one `resolve(rpc:contract:)` attempt. `metadata(for:)` uses
@@ -96,14 +94,24 @@ actor TokenMetadataResolver {
   /// not, so a later lookup for the same contract gets another attempt.
   private struct ResolveOutcome: Sendable {
     let metadata: Metadata?
-    let isTransientFailure: Bool
+    let error: (any Error)?
 
-    static func resolved(_ metadata: Metadata) -> ResolveOutcome {
-      ResolveOutcome(metadata: metadata, isTransientFailure: false)
+    var isTransientFailure: Bool { error != nil }
+
+    func get() throws -> Metadata? {
+      if let error { throw error }
+      return metadata
     }
 
-    static let permanentFailure = ResolveOutcome(metadata: nil, isTransientFailure: false)
-    static let transientFailure = ResolveOutcome(metadata: nil, isTransientFailure: true)
+    static func resolved(_ metadata: Metadata) -> ResolveOutcome {
+      ResolveOutcome(metadata: metadata, error: nil)
+    }
+
+    static let permanentFailure = ResolveOutcome(metadata: nil, error: nil)
+
+    static func transientFailure(_ error: any Error) -> ResolveOutcome {
+      ResolveOutcome(metadata: nil, error: error)
+    }
   }
 
   /// Performs the two `eth_call`s for one contract. `static` (not
@@ -134,7 +142,7 @@ actor TokenMetadataResolver {
           logger.debug(
             "Deferring contract \(contract, privacy: .public): transient symbol() failure, will retry"
           )
-          return .transientFailure
+          return .transientFailure(error)
         }
         // Permanent (revert/malformed) — best-effort per `Metadata.symbol`'s
         // doc comment: decimals is what scaling depends on, so a token
@@ -147,7 +155,7 @@ actor TokenMetadataResolver {
         logger.debug(
           "Deferring contract \(contract, privacy: .public): transient decimals() failure, will retry"
         )
-        return .transientFailure
+        return .transientFailure(error)
       }
       logger.debug(
         "Dropping contract \(contract, privacy: .public): decimals() call failed permanently (\(String(describing: error), privacy: .public))"
@@ -156,27 +164,15 @@ actor TokenMetadataResolver {
     }
   }
 
-  /// Classifies an error thrown by `rpc.call` as transient (rate limit,
-  /// network blip, task cancellation — worth retrying on a later lookup)
-  /// or permanent (contract revert/malformed response — this contract
-  /// truly doesn't support the call, worth remembering as such for the
-  /// rest of the sync session).
+  /// An explicit contract revert is a permanent unsupported-call outcome.
+  /// Other errors belong to the provider and must be retried before the
+  /// caller can checkpoint the scan, including errors in HTTP 200 bodies.
   private static func isTransient(_ error: Error) -> Bool {
-    if error is CancellationError {
-      return true
-    }
-    guard let walletError = error as? WalletSyncError else {
-      return false
-    }
-    switch walletError.kind {
-    case .rateLimited, .network:
-      return true
-    case .missingApiKey, .invalidApiKey, .providerMalformedResponse, .providerError:
-      // .providerError covers an `eth_call` revert ("execution reverted"),
-      // which means the contract truly doesn't support `decimals()`/`symbol()`
-      // — permanent, worth negative-caching, same as a malformed response.
-      return false
-    }
+    guard let walletError = error as? WalletSyncError,
+      case let .providerError(_, code, message) = walletError.kind
+    else { return true }
+    let normalized = message.lowercased()
+    return code != 3 && !normalized.contains("execution reverted")
   }
 
   /// Fetches and parses `decimals()`. Returns `nil` (a permanent failure,

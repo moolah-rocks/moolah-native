@@ -20,7 +20,7 @@ struct LiveAlchemyClientReceiptTests {
     }
     _ = try await client.getTransactionReceipt(
       chain: .ethereum,
-      hash: "0xabc"
+      hash: "0xabc123def456000000000000000000000000000000000000000000000000aaaa"
     )
 
     let url = try #require(AlchemyURLProtocolStub.lastRequest?.url)
@@ -29,7 +29,8 @@ struct LiveAlchemyClientReceiptTests {
     let body = AlchemyURLProtocolStub.lastBodyJSON
     #expect(body["method"] as? String == "eth_getTransactionReceipt")
     let paramsArray = try #require(body["params"] as? [String])
-    #expect(paramsArray.first == "0xabc")
+    #expect(
+      paramsArray.first == "0xabc123def456000000000000000000000000000000000000000000000000aaaa")
   }
 
   @Test
@@ -40,7 +41,7 @@ struct LiveAlchemyClientReceiptTests {
       return (AlchemyTestSupport.okResponse(for: request), fixture)
     }
     _ = try await client.getTransactionReceipt(
-      chain: .optimism, hash: "0xfeedface")
+      chain: .optimism, hash: "0xfeedface00000000000000000000000000000000000000000000000000000001")
     let url = try #require(AlchemyURLProtocolStub.lastRequest?.url)
     #expect(url.host == "opt-mainnet.g.alchemy.com")
   }

@@ -53,8 +53,10 @@ struct LiveBlockscoutClientNetworkTests {
     arguments: [ChainConfig.ethereum, ChainConfig.optimism])
   func nativeTransactionsDecodeFromLiveEndpoint(chain: ChainConfig) async throws {
     let client = makeClient()
+    let indexed = try await client.indexedHead(chain: chain)
     let txs = try await client.nativeTransactions(
-      chain: chain, walletAddress: Self.knownWallet, fromBlock: 0)
+      chain: chain, walletAddress: Self.knownWallet, fromBlock: 0,
+      toBlock: indexed > 200 ? indexed - 200 : 0)
     #expect(!txs.isEmpty, "Expected ≥1 tx from the known-active wallet on chain \(chain.chainId)")
     #expect(txs.map(\.hash).allSatisfy { $0.hasPrefix("0x") }, "All hashes should be 0x-prefixed")
   }

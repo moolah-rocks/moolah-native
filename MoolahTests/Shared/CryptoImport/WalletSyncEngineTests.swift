@@ -59,8 +59,8 @@ struct WalletSyncEngineTests {
 
     #expect(result.candidates.count == 3)
     #expect(result.candidates.allSatisfy { $0.originAccountId == account.id })
-    // `makeAlchemyTransfer` defaults `blockNum = "0x12d4f0a"` → 19_746_570.
-    #expect(result.headBlockNumber == 19_746_570)
+    // The checkpoint represents the verified scan range.
+    #expect(result.headBlockNumber == 200_000_000)
     #expect(syncState.saveCount == 0)
     #expect(syncState.deleteCount == 0)
   }
@@ -267,11 +267,15 @@ struct WalletSyncEngineTests {
     #expect(alchemy.recordedCalls.isEmpty)
   }
 
+}
+
+extension WalletSyncEngineTests {
   // MARK: - Head block
 
-  @Test("Head block is the maximum blockNum across all returned transfers")
-  func headBlockTracksMaximumBlockNumber() async throws {
+  @Test("Head block is the safe head, including when some transfers are above it")
+  func headBlockTracksSafeHead() async throws {
     let alchemy = RecordingAlchemyClientStub()
+    alchemy.setSafeHead(25)
     alchemy.setTransfersResponse(
       .transfers([
         makeAlchemyTransfer(
@@ -291,12 +295,31 @@ struct WalletSyncEngineTests {
     let account = makeCryptoAccount(walletAddress: Self.wallet, chain: .ethereum)
 
     let result = try await engine.build(account: account, chain: .ethereum)
-    #expect(result.headBlockNumber == 32)
+    #expect(result.headBlockNumber == 25)
+    #expect(result.candidates.count == 2)
+    #expect(alchemy.recordedCalls.first?.toBlock == 25)
   }
 
-  @Test("No transfers + prior checkpoint → head block falls back to prior")
+  @Test
+  func malformedTransferBlockFailsBuild() async throws {
+    let alchemy = RecordingAlchemyClientStub()
+    alchemy.setTransfersResponse(
+      .transfers([
+        makeAlchemyTransfer(
+          hash: "0xa", from: Self.counterparty, to: Self.wallet, category: .erc20,
+          contractAddress: "0xtoken", decimalsHex: "0x12", blockNum: "invalid")
+      ]))
+    let (engine, _) = makeEngine(alchemy: alchemy)
+    let account = makeCryptoAccount(walletAddress: Self.wallet, chain: .ethereum)
+    await #expect(throws: WalletSyncError.self) {
+      try await engine.build(account: account, chain: .ethereum)
+    }
+  }
+
+  @Test("Provider head below prior checkpoint preserves prior checkpoint")
   func headBlockFallsBackToPriorCheckpoint() async throws {
     let alchemy = RecordingAlchemyClientStub()
+    alchemy.setSafeHead(1100)
     alchemy.setTransfersResponse(.transfers([]))
     let syncState = RecordingWalletSyncStateRepository()
     let account = makeCryptoAccount(walletAddress: Self.wallet, chain: .ethereum)
@@ -312,15 +335,15 @@ struct WalletSyncEngineTests {
     #expect(result.headBlockNumber == 1234)
   }
 
-  @Test("No transfers + no prior checkpoint → head block 0")
-  func headBlockGenesisFallsBackToZero() async throws {
+  @Test("No transfers + no prior checkpoint → safe head")
+  func headBlockGenesisAdvancesToSafeHead() async throws {
     let alchemy = RecordingAlchemyClientStub()
     alchemy.setTransfersResponse(.transfers([]))
     let (engine, _) = makeEngine(alchemy: alchemy)
     let account = makeCryptoAccount(walletAddress: Self.wallet, chain: .ethereum)
 
     let result = try await engine.build(account: account, chain: .ethereum)
-    #expect(result.headBlockNumber == 0)
+    #expect(result.headBlockNumber == 200_000_000)
   }
 
   // MARK: - Read-only invariant

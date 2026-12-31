@@ -18,7 +18,7 @@ import Foundation
 enum LiveJSONRPCClientParams {}
 
 /// `eth_getBlockByNumber` params: positional `[blockHex, includeTransactions]`;
-/// second element is always `false` since only the header `timestamp` is read.
+/// second element is always `false` since only header fields are read.
 struct BlockByNumberParams {
   let blockHex: String
 }
@@ -37,6 +37,11 @@ extension BlockByNumberParams: Encodable {
 /// `blockTimestamps` needs.
 struct BlockTimestampResult: Decodable, Sendable {
   let timestamp: String
+}
+
+/// Decode-only slice of the safe block header.
+struct BlockNumberResult: Decodable, Sendable {
+  let number: String
 }
 
 /// `eth_call` params: positional `[{to, data}, "latest"]` — `call(to:data:)` only reads current chain state.

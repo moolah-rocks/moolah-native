@@ -11,6 +11,7 @@ private struct AlchemyTransferQuery: Sendable {
   let address: String
   let isFromAddress: Bool
   let fromBlock: UInt64
+  let toBlock: UInt64
   let apiKey: String
 }
 
@@ -121,18 +122,8 @@ struct LiveAlchemyClient: Sendable {
 
   // MARK: - Internals
 
-  /// Resolves the current API key from the closure provider and rejects
-  /// missing / empty values with `.missingApiKey`. Called at the top of
-  /// every public method; the returned string is held only on the local
-  /// stack frame and passed down to `fetchTransfers` / `buildRequest`.
-  /// The client never stores the resolved value on `self`.
-  ///
-  /// The wiring at `ProfileSession.makeCryptoSyncWiring` reads the
-  /// keychain on each call (rather than at construction) so a key added
-  /// in settings *after* the client was built is visible on the next
-  /// request. Without this freshness guarantee the user sees Sync now
-  /// 401 with a stale empty-string key even after configuring a valid
-  /// one.
+  /// Resolves the current API key for each public request. This sees
+  /// Settings changes immediately and keeps the key local to the request.
   private func resolveApiKey() throws -> String {
     let key = apiKeyProvider() ?? ""
     guard !key.isEmpty else { throw WalletSyncError.missingApiKey }
@@ -152,8 +143,9 @@ struct LiveAlchemyClient: Sendable {
     // re-fetching a continuation cursor that has already been requested.
     var requestedPageKeys: Set<String> = []
     while true {
+      try Task.checkCancellation()
       if let pageKey, !requestedPageKeys.insert(pageKey).inserted {
-        break
+        throw WalletSyncError.providerMalformedResponse(stage: "getAssetTransfers")
       }
       let result = try await fetchTransferPage(query, pageKey: pageKey)
       collected.append(contentsOf: result.transfers)
@@ -178,7 +170,7 @@ struct LiveAlchemyClient: Sendable {
       params: .assetTransfers(
         AlchemyAssetTransfersParams(
           fromBlock: "0x" + String(query.fromBlock, radix: 16),
-          toBlock: "latest",
+          toBlock: RPCHex.hexQuantity(query.toBlock),
           fromAddress: query.isFromAddress ? query.address : nil,
           toAddress: query.isFromAddress ? nil : query.address,
           category: categories.map(\.rawValue),
@@ -302,13 +294,34 @@ struct LiveAlchemyClient: Sendable {
 // MARK: - ChainDataClient
 
 extension LiveAlchemyClient: ChainDataClient {
-  /// Alchemy's `alchemy_getAssetTransfers` has no caller-supplied head
-  /// concept — every request resolves `toBlock: "latest"` itself — so
-  /// this client is not block-range scannable. `nil` tells a windowed
-  /// caller (a future direct-RPC-only capability) to skip Alchemy for
-  /// window-bound scanning.
+  /// Indexed transfers can be fetched over one bounded range, avoiding
+  /// the per-window fan-out used for direct RPC log scans.
   func currentHead(chain: ChainConfig) async throws -> UInt64? {
     nil
+  }
+
+  func safeHead(chain: ChainConfig) async throws -> UInt64 {
+    try await attributingErrors(to: .alchemy) {
+      let stage = "safeHead"
+      let apiKey = try resolveApiKey()
+      let body = AlchemyJSONRPCRequest(
+        method: "eth_getBlockByNumber", params: BlockByNumberParams(blockHex: "safe"))
+      let request = try buildRequest(chain: chain, body: body, apiKey: apiKey)
+      let data = try await send(request: request, stage: stage)
+      let response: JSONRPCResponse<BlockNumberResult>
+      do {
+        response = try JSONDecoder().decode(JSONRPCResponse<BlockNumberResult>.self, from: data)
+      } catch {
+        throw WalletSyncError.providerMalformedResponse(stage: stage)
+      }
+      if let error = response.error {
+        throw WalletSyncError.providerError(stage: stage, code: error.code, message: error.message)
+      }
+      guard let result = response.result, let block = RPCHex.parseUInt64(result.number) else {
+        throw WalletSyncError.providerMalformedResponse(stage: stage)
+      }
+      return block
+    }
   }
 
   func getAssetTransfers(
@@ -319,34 +332,58 @@ extension LiveAlchemyClient: ChainDataClient {
   ) async throws -> [AlchemyTransfer] {
     try await attributingErrors(to: .alchemy) {
       let apiKey = try resolveApiKey()
-      let signpostID = OSSignpostID(log: Signposts.cryptoSync)
+      let upperBound: UInt64
+      if let toBlock {
+        upperBound = toBlock
+      } else {
+        upperBound = try await safeHead(chain: chain)
+      }
+      guard fromBlock <= upperBound else { return [] }
+      return try await fetchBoundedTransfers(
+        chain: chain,
+        walletAddress: walletAddress,
+        fromBlock: fromBlock,
+        toBlock: upperBound,
+        apiKey: apiKey)
+    }
+  }
+
+  private func fetchBoundedTransfers(
+    chain: ChainConfig, walletAddress: String, fromBlock: UInt64, toBlock: UInt64, apiKey: String
+  ) async throws -> [AlchemyTransfer] {
+    let signpostID = OSSignpostID(log: Signposts.cryptoSync)
+    os_signpost(
+      .begin,
+      log: Signposts.cryptoSync,
+      name: "alchemy.getAssetTransfers",
+      signpostID: signpostID,
+      "chain %{public}d",
+      chain.chainId)
+    defer {
       os_signpost(
-        .begin,
+        .end,
         log: Signposts.cryptoSync,
         name: "alchemy.getAssetTransfers",
-        signpostID: signpostID,
-        "chain %{public}d",
-        chain.chainId)
-      defer {
-        os_signpost(
-          .end,
-          log: Signposts.cryptoSync,
-          name: "alchemy.getAssetTransfers",
-          signpostID: signpostID)
-      }
-      var transfers: [AlchemyTransfer] = []
-      for isFromAddress in [true, false] {
-        transfers.append(
-          contentsOf: try await fetchTransfers(
-            AlchemyTransferQuery(
-              chain: chain,
-              address: walletAddress,
-              isFromAddress: isFromAddress,
-              fromBlock: fromBlock,
-              apiKey: apiKey)))
-      }
-      return transfers
+        signpostID: signpostID)
     }
+    var transfers: [AlchemyTransfer] = []
+    for isFromAddress in [true, false] {
+      transfers.append(
+        contentsOf: try await fetchTransfers(
+          AlchemyTransferQuery(
+            chain: chain,
+            address: walletAddress,
+            isFromAddress: isFromAddress,
+            fromBlock: fromBlock,
+            toBlock: toBlock,
+            apiKey: apiKey)))
+    }
+    guard
+      transfers.allSatisfy({ $0.category != .erc20 || RPCHex.parseUInt64($0.blockNum) != nil })
+    else {
+      throw WalletSyncError.providerMalformedResponse(stage: "getAssetTransfers")
+    }
+    return transfers
   }
 
   func getTransactionReceipt(

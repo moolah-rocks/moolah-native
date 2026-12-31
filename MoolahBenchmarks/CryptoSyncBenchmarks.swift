@@ -300,10 +300,11 @@ final class CryptoSyncBenchmarks: XCTestCase {
 /// Alchemy-path work. Returns empty lists so the engine's Blockscout
 /// path adds no network variance to the measured pipeline work.
 private struct EmptyBlockExplorerStub: BlockExplorerClient {
+  func indexedHead(chain: ChainConfig) async throws -> UInt64 { 200_000_001 }
   func nativeTransactions(
-    chain: ChainConfig, walletAddress: String, fromBlock: UInt64
+    chain: ChainConfig, walletAddress: String, fromBlock: UInt64, toBlock: UInt64
   ) async throws -> [BlockscoutTransaction] { [] }
   func internalTransactions(
-    chain: ChainConfig, walletAddress: String, fromBlock: UInt64
+    chain: ChainConfig, walletAddress: String, fromBlock: UInt64, toBlock: UInt64
   ) async throws -> [BlockscoutInternalTx] { [] }
 }

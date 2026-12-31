@@ -74,7 +74,6 @@ enum WindowedSyncStore {
       clock: { pinnedNow })
     let runner = WindowedWalletSyncRunner(
       engine: walletSyncEngine,
-      chainClient: chain,
       applyEngine: applyEngine,
       segmentBlockWindow: segmentBlockWindow)
     let store = SyncedAccountStore(

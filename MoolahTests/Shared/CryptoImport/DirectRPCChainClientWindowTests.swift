@@ -6,10 +6,10 @@ import Testing
 
 /// Covers the windowed-scan seam `DirectRPCChainClient` adds on top of the
 /// existing two-pass `eth_getLogs` discovery: `currentHead(chain:)` surfaces
-/// the raw `eth_blockNumber` head, and `getAssetTransfers(...,toBlock:)`
+/// the raw `eth_getBlockByNumber` head, and `getAssetTransfers(...,toBlock:)`
 /// bounds every `eth_getLogs` chunk to a caller-supplied upper block instead
 /// of always resolving the live head. A future windowed sync runner relies on
-/// the bounded call never issuing `eth_blockNumber` — that RPC round-trip
+/// the bounded call never issuing `eth_getBlockByNumber` — that RPC round-trip
 /// would otherwise defeat the whole point of a caller-supplied window. Uses
 /// its own `URLProtocol` stub (rather than
 /// `DirectRPCChainClientTests`' `DirectRPCURLProtocolStub`) so this suite's
@@ -33,7 +33,7 @@ struct DirectRPCChainClientWindowTests {
   }
 
   @Test
-  func currentHeadReturnsStubbedBlockNumber() async throws {
+  func currentHeadReturnsSafeBlockNumber() async throws {
     let recorder = WindowRequestRecorder()
     let client = makeClient { request in
       WindowFixtures.respond(to: request, recorder: recorder, logs: "[]")
@@ -66,7 +66,7 @@ struct DirectRPCChainClientWindowTests {
   }
 
   @Test
-  func nilToBlockScansToStubbedHead() async throws {
+  func nilToBlockScansToSafeHead() async throws {
     let recorder = WindowRequestRecorder()
     let client = makeClient { request in
       WindowFixtures.respond(to: request, recorder: recorder, logs: "[]")
@@ -86,7 +86,7 @@ struct DirectRPCChainClientWindowTests {
 }
 
 /// Records every `eth_getLogs` filter's `toBlock` and how many times
-/// `eth_blockNumber` was invoked, across concurrent outbound/inbound passes.
+/// `eth_getBlockByNumber` was invoked, across concurrent outbound/inbound passes.
 /// The recording call happens synchronously inside `URLProtocol.startLoading`
 /// (never on the main actor, but always synchronous top-to-bottom per
 /// request), so a plain `NSLock` — matching the rest of the suite's stub
@@ -133,9 +133,11 @@ enum WindowFixtures {
       let method = object["method"] as? String
     else { return (ok, envelope("null")) }
     switch method {
-    case "eth_blockNumber":
+    case "eth_getBlockByNumber":
+      let params = object["params"] as? [Any]
+      #expect(params?.first as? String == "safe")
       recorder.recordBlockNumberCall()
-      return (ok, envelope("\"0x100\""))
+      return (ok, envelope(#"{"number":"0x100"}"#))
     case "eth_getLogs":
       let params = object["params"] as? [Any]
       let filter = params?.first as? [String: Any]

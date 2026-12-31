@@ -47,7 +47,7 @@ struct RoutingChainDataClient {
   /// matching factory builds the client, and `storeIfAbsent` records it — that
   /// last step returns any client a concurrent first-resolution for the same
   /// chain already stored, so both callers converge on one instance.
-  private func client(for chain: ChainConfig) async -> any ChainDataClient {
+  func client(for chain: ChainConfig) async -> any ChainDataClient {
     if let cached = await cache.client(forChainId: chain.chainId) {
       return cached
     }
@@ -74,6 +74,10 @@ struct RoutingChainDataClient {
 // MARK: - ChainDataClient
 
 extension RoutingChainDataClient: ChainDataClient {
+  func safeHead(chain: ChainConfig) async throws -> UInt64 {
+    try await client(for: chain).safeHead(chain: chain)
+  }
+
   func currentHead(chain: ChainConfig) async throws -> UInt64? {
     try await client(for: chain).currentHead(chain: chain)
   }

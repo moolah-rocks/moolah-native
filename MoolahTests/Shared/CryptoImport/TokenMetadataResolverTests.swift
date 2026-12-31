@@ -58,7 +58,7 @@ struct TokenMetadataResolverTests {
         throw URLError(.unknown)
       }
     }
-    let metadata = await resolver.metadata(for: Support.contract)
+    let metadata = try await resolver.metadata(for: Support.contract)
     #expect(metadata == .init(decimals: 6, symbol: "USDC"))
   }
 
@@ -85,12 +85,12 @@ struct TokenMetadataResolverTests {
         throw URLError(.unknown)
       }
     }
-    let first = await resolver.metadata(for: Support.contract)
+    let first = try await resolver.metadata(for: Support.contract)
     #expect(first == .init(decimals: 18, symbol: "WETH"))
     let callsAfterFirstLookup = TokenMetadataResolverURLProtocolStub.requestCount
     #expect(callsAfterFirstLookup == 2)  // one for decimals, one for symbol
 
-    let second = await resolver.metadata(for: Support.contract)
+    let second = try await resolver.metadata(for: Support.contract)
     #expect(second == .init(decimals: 18, symbol: "WETH"))
     #expect(TokenMetadataResolverURLProtocolStub.requestCount == callsAfterFirstLookup)
   }
@@ -116,9 +116,9 @@ struct TokenMetadataResolverTests {
         throw URLError(.unknown)
       }
     }
-    _ = await resolver.metadata(for: Support.contract.lowercased())
+    _ = try await resolver.metadata(for: Support.contract.lowercased())
     let callsAfterFirstLookup = TokenMetadataResolverURLProtocolStub.requestCount
-    let second = await resolver.metadata(for: Support.contract.uppercased())
+    let second = try await resolver.metadata(for: Support.contract.uppercased())
     #expect(second == .init(decimals: 6, symbol: "USDC"))
     #expect(TokenMetadataResolverURLProtocolStub.requestCount == callsAfterFirstLookup)
   }
@@ -143,7 +143,7 @@ struct TokenMetadataResolverTests {
         throw URLError(.unknown)
       }
     }
-    let metadata = await resolver.metadata(for: Support.contract)
+    let metadata = try await resolver.metadata(for: Support.contract)
     #expect(metadata == nil)
   }
 
@@ -159,11 +159,11 @@ struct TokenMetadataResolverTests {
         for: request,
         body: #"{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"execution reverted"}}"#)
     }
-    let first = await resolver.metadata(for: Support.contract)
+    let first = try await resolver.metadata(for: Support.contract)
     #expect(first == nil)
     let callsAfterFirstLookup = TokenMetadataResolverURLProtocolStub.requestCount
 
-    let second = await resolver.metadata(for: Support.contract)
+    let second = try await resolver.metadata(for: Support.contract)
     #expect(second == nil)
     #expect(TokenMetadataResolverURLProtocolStub.requestCount == callsAfterFirstLookup)
   }
@@ -178,7 +178,7 @@ struct TokenMetadataResolverTests {
       }
       return Support.okResponse(for: request, body: #"{"jsonrpc":"2.0","id":1,"result":"0x"}"#)
     }
-    let metadata = await resolver.metadata(for: Support.contract)
+    let metadata = try await resolver.metadata(for: Support.contract)
     #expect(metadata == nil)
   }
 
@@ -203,7 +203,7 @@ struct TokenMetadataResolverTests {
         throw URLError(.unknown)
       }
     }
-    let metadata = await resolver.metadata(for: Support.contract)
+    let metadata = try await resolver.metadata(for: Support.contract)
     #expect(metadata == .init(decimals: 8, symbol: nil))
   }
 
@@ -232,11 +232,11 @@ struct TokenMetadataResolverTests {
         throw URLError(.unknown)
       }
     }
-    let first = await resolver.metadata(for: Support.contract)
+    let first = try await resolver.metadata(for: Support.contract)
     #expect(first == .init(decimals: 8, symbol: nil))
     let callsAfterFirstLookup = TokenMetadataResolverURLProtocolStub.requestCount
 
-    let second = await resolver.metadata(for: Support.contract)
+    let second = try await resolver.metadata(for: Support.contract)
     #expect(second == .init(decimals: 8, symbol: nil))
     #expect(TokenMetadataResolverURLProtocolStub.requestCount == callsAfterFirstLookup)
   }
@@ -266,7 +266,7 @@ struct TokenMetadataResolverTests {
         throw URLError(.unknown)
       }
     }
-    let metadata = await resolver.metadata(for: Support.contract)
+    let metadata = try await resolver.metadata(for: Support.contract)
     #expect(metadata == .init(decimals: 18, symbol: "MKR"))
   }
 }

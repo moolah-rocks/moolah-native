@@ -7,28 +7,17 @@ import Foundation
 /// of the former). A protocol so `WalletSyncEngine` injects a `ChainDataClient`
 /// rather than a concrete struct, and so test stubs can replace the live client.
 protocol ChainDataClient: Sendable {
-  /// The chain's current block head, or `nil` when the provider isn't
-  /// block-range scannable (Alchemy's higher-level transfer API has no
-  /// notion of a caller-supplied head — it always resolves `"latest"`
-  /// itself). A direct JSON-RPC client returns the raw `eth_blockNumber`
-  /// value. Callers that need a windowed scan (a caller-supplied
-  /// `toBlock`) use this to compute the window's upper bound up front,
-  /// rather than resolving it implicitly inside `getAssetTransfers`.
+  /// The on-chain block tagged `safe`. A provider that cannot supply it
+  /// must fail the sync rather than substituting the unsafe chain tip.
+  func safeHead(chain: ChainConfig) async throws -> UInt64
+
+  /// Safe head for the resumable windowed path, or nil for indexed
+  /// providers that prefer a single bounded fetch (Alchemy).
   func currentHead(chain: ChainConfig) async throws -> UInt64?
 
-  /// Returns transfers in `[fromBlock, toBlock ?? latestBlock]` for
-  /// `walletAddress`, in two passes: `fromAddress = walletAddress` and
-  /// `toAddress = walletAddress`. Categories include `external` and
-  /// `erc20` always; `internal` is included only when
-  /// `chain.supportsInternalTransfers` is `true` (currently no supported
-  /// chain — Blockscout owns internal ETH on all of them). NFT categories
-  /// are always excluded at the request level.
-  ///
-  /// - Parameter toBlock: `nil` means "scan to the current head" (today's
-  ///   behaviour, and Alchemy's only mode — it ignores this parameter and
-  ///   always requests `toBlock: "latest"`). A non-`nil` value bounds a
-  ///   direct-RPC scan to that block without an extra `eth_blockNumber`
-  ///   round-trip to discover the head.
+  /// Returns transfers in the inclusive block range. A nil upper bound
+  /// means resolve the safe head first. Normal wallet sync supplies a
+  /// common numeric upper bound to all data providers.
   func getAssetTransfers(
     chain: ChainConfig,
     walletAddress: String,

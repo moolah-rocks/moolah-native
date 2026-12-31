@@ -230,12 +230,11 @@ struct SyncedAccountStoreFullResyncTests {
     // fromBlock is the cleared watermark (0) clamped up to Ethereum's floor (1).
     #expect(fixture.alchemy.recordedCalls.first?.fromBlock == 1)
     // A successful build's apply pass re-establishes a fresh checkpoint
-    // post-reset (at the new cycle's head, block 0 here since the stub
-    // returns no transfers) — this asserts the pre-reset 5_000 value was
+    // post-reset (at the new cycle's safe head, even with no transfers) — this asserts the pre-reset 5_000 value was
     // torn down and rebuilt from the reset baseline, not silently kept.
     let checkpoint = try #require(
       try await fixture.checkpoints.load(accountId: account.id))
-    #expect(checkpoint.lastSyncedBlockNumber == 0)
+    #expect(checkpoint.lastSyncedBlockNumber == 200_000_000)
   }
 
   @Test(

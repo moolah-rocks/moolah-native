@@ -22,6 +22,7 @@ final class ScriptedWindowChainClient: ChainDataClient, @unchecked Sendable {
   private var anyCallRows: [AlchemyTransfer] = []
   private var failingFromBlocks: Set<UInt64> = []
   private var fromBlocks: [UInt64] = []
+  private var toBlocks: [UInt64?] = []
   private var receiptsByHash: [String: AlchemyTransactionReceipt] = [:]
   private var receiptCalls: [String] = []
   private var onGetAssetTransfers: (@MainActor () async -> Void)?
@@ -71,6 +72,8 @@ final class ScriptedWindowChainClient: ChainDataClient, @unchecked Sendable {
     lock.withLock { fromBlocks }
   }
 
+  var recordedToBlocks: [UInt64?] { lock.withLock { toBlocks } }
+
   /// Scripts a real receipt for `hash` — one whose `from` matches the wallet
   /// so `makeGasLeg` actually produces a gas leg (the default sentinel
   /// receipt has `from: ""`, which never forms a leg). Used by the
@@ -90,6 +93,8 @@ final class ScriptedWindowChainClient: ChainDataClient, @unchecked Sendable {
     head
   }
 
+  func safeHead(chain: ChainConfig) async throws -> UInt64 { head ?? 200_000_000 }
+
   func getAssetTransfers(
     chain: ChainConfig,
     walletAddress: String,
@@ -99,6 +104,7 @@ final class ScriptedWindowChainClient: ChainDataClient, @unchecked Sendable {
     let hook = lock.withLock { onGetAssetTransfers }
     let (rows, shouldFail) = lock.withLock { () -> ([AlchemyTransfer], Bool) in
       fromBlocks.append(fromBlock)
+      toBlocks.append(toBlock)
       let resolved = rowsByFromBlock[fromBlock] ?? anyCallRows
       return (resolved, failingFromBlocks.contains(fromBlock))
     }

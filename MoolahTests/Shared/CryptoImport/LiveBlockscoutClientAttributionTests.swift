@@ -25,7 +25,7 @@ struct LiveBlockscoutClientAttributionTests {
     let client = makeFailingClient()
     do {
       _ = try await client.nativeTransactions(
-        chain: .ethereum, walletAddress: "0xabc", fromBlock: 0)
+        chain: .ethereum, walletAddress: "0xabc", fromBlock: 0, toBlock: 200_000_000)
       Issue.record("expected throw")
     } catch let error as WalletSyncError {
       #expect(error.provider == .blockExplorer)
@@ -39,7 +39,7 @@ struct LiveBlockscoutClientAttributionTests {
     let client = makeFailingClient()
     do {
       _ = try await client.internalTransactions(
-        chain: .ethereum, walletAddress: "0xabc", fromBlock: 0)
+        chain: .ethereum, walletAddress: "0xabc", fromBlock: 0, toBlock: 200_000_000)
       Issue.record("expected throw")
     } catch let error as WalletSyncError {
       #expect(error.provider == .blockExplorer)
