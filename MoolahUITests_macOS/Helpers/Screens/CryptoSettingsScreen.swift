@@ -23,7 +23,7 @@ struct CryptoSettingsScreen {
       XCTFail("Add Token button did not appear within 10s")
       return
     }
-    if !button.waitUntilHittable(timeout: 10) {
+    if !scrollFormUntilHittable(button, timeout: 10) {
       Trace.recordFailure("crypto.settings.addToken button was not hittable within 10s")
       XCTFail("Add Token button was not hittable within 10s")
       return
@@ -64,6 +64,11 @@ struct CryptoSettingsScreen {
     if !field.waitForExistence(timeout: 10) {
       Trace.recordFailure("crypto.settings.rpc.field did not appear")
       XCTFail("RPC endpoint field did not appear within 10s")
+      return
+    }
+    if !scrollFormUntilHittable(field, timeout: 10) {
+      Trace.recordFailure("crypto.settings.rpc.field was not hittable within 10s")
+      XCTFail("RPC endpoint field was not hittable within 10s")
       return
     }
     field.click()
@@ -169,17 +174,9 @@ struct CryptoSettingsScreen {
 
 extension CryptoSettingsScreen {
 
-  /// Scrolls the Crypto settings `Form` upward until `element` becomes
-  /// hittable, or `timeout` elapses; returns the final hittability. Used
-  /// to reveal a control near the bottom of the last (overflowing) section
-  /// that renders just below the viewport — see `removeRPCEndpoint`.
-  ///
-  /// Swiping up on the form reveals content below the fold; the "Custom RPC
-  /// Endpoints" section is the last one, so swiping to the bottom brings the
-  /// whole section into view. Swipes past the bottom are no-ops, so the loop
-  /// can only ever help — a wrong guess never scrolls the target further
-  /// away. Returns immediately if `element` is already hittable, so the
-  /// common (already-visible) case pays no gesture cost.
+  /// Scrolls the Crypto settings form to reveal a control outside the viewport.
+  /// Recompute the offset after each gesture so controls in the middle of the
+  /// form can also be reached if the first scroll overshoots.
   private func scrollFormUntilHittable(
     _ element: XCUIElement, timeout: TimeInterval
   ) -> Bool {
@@ -187,7 +184,8 @@ extension CryptoSettingsScreen {
     let form = app.element(for: UITestIdentifiers.CryptoSettings.container)
     let deadline = Date().addingTimeInterval(timeout)
     while Date() < deadline {
-      form.swipeUp()
+      let offset = form.frame.midY - element.frame.midY
+      form.scroll(byDeltaX: 0, deltaY: offset)
       if element.isHittable { return true }
     }
     return element.isHittable
