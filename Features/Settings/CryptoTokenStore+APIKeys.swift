@@ -1,7 +1,7 @@
 import Foundation
 
-/// Provider API-key surface for `CryptoTokenStore` — the CoinGecko and
-/// Alchemy keychain reads / writes that back the Crypto preferences tab.
+/// Provider API-key surface for `CryptoTokenStore` — keychain reads and
+/// writes that back the Crypto preferences tab.
 /// Split into its own file so the core store stays under the file-length
 /// limit. Every member proxies the store's `let` keychain handles; none
 /// owns new state.
@@ -41,7 +41,12 @@ extension CryptoTokenStore {
   }
 
   func clearCoinGeckoApiKey() {
-    apiKeyStore.clear()
+    do {
+      try apiKeyStore.remove()
+      setError(nil)
+    } catch {
+      setError("Failed to remove CoinGecko API key: \(error.localizedDescription)")
+    }
   }
 
   // MARK: - Alchemy API Key
@@ -92,7 +97,49 @@ extension CryptoTokenStore {
   /// sync cycles will produce `WalletSyncError.missingApiKey` until a
   /// new key is saved.
   func clearAlchemyApiKey() {
-    alchemyKeyStore.clear()
+    do {
+      try alchemyKeyStore.remove()
+      setError(nil)
+    } catch {
+      setError("Failed to remove Alchemy API key: \(error.localizedDescription)")
+    }
+  }
+
+  var hasBlockscoutApiKey: Bool {
+    // Observe local saves and removals while keeping Keychain as the source of truth.
+    _ = blockscoutKeyRevision
+    if ProcessInfo.processInfo.environment[UITestEnvironment.blockscoutKeyPresent] == "1" {
+      return true
+    }
+    do {
+      let key = try blockscoutKeyStore.restoreString()
+      return key?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+    } catch {
+      logger.error("Blockscout keychain read failed: \(error.localizedDescription)")
+      return false
+    }
+  }
+
+  func saveBlockscoutApiKey(_ key: String) {
+    let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return }
+    do {
+      try blockscoutKeyStore.saveString(trimmed)
+      blockscoutKeyDidChange()
+    } catch {
+      logger.error(
+        "Blockscout API key save failed: \(error.localizedDescription, privacy: .public)")
+      setBlockscoutKeyError("Failed to save Blockscout API key: \(error.localizedDescription)")
+    }
+  }
+
+  func clearBlockscoutApiKey() {
+    do {
+      try blockscoutKeyStore.remove()
+      blockscoutKeyDidChange()
+    } catch {
+      setBlockscoutKeyError("Failed to remove Blockscout API key: \(error.localizedDescription)")
+    }
   }
 
 }

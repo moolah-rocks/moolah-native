@@ -52,16 +52,16 @@ final class MoolahApp {
       UITestEnvironment.storageDirectory: storageDirectory.path,
     ]
     // Avoid writing to the system keychain in CI: seeds that need
-    // `CryptoTokenStore.hasAlchemyApiKey == true` signal that via an env
+    // `CryptoTokenStore.hasBlockscoutApiKey == true` signal that via an env
     // var instead of a `SecItemAdd` call, which can trigger an interactive
     // authorization dialog in headless environments and hang the app.
-    if seed.needsAlchemyKeyPresent {
-      launchEnv[UITestEnvironment.alchemyKeyPresent] = "1"
+    if seed.needsBlockscoutKeyPresent {
+      launchEnv[UITestEnvironment.blockscoutKeyPresent] = "1"
     }
     // Avoid a live `eth_chainId` JSON-RPC call from the Custom RPC
     // Endpoints Settings section: seeds that drive that flow signal a
     // deterministic "everything probes as reachable Ethereum" stub
-    // instead, mirroring the Alchemy key signal above.
+    // instead, mirroring the Blockscout key signal above.
     if seed.needsStubbedRPCProbe {
       launchEnv[UITestEnvironment.rpcProbeStubbedReachable] = "1"
     }

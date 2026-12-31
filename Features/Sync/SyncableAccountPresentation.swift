@@ -3,7 +3,7 @@ import Foundation
 /// Per-account view data shared by `SyncedAccountHeaderView`. The ONLY
 /// place account-type branching is allowed for synced-account UI — the
 /// header stays provider-agnostic. `hasCredential` is injected because
-/// credential presence (Alchemy key / exchange token) is not derivable
+/// credential presence (Blockscout key / exchange token) is not derivable
 /// from `Account`.
 struct SyncableAccountPresentation: Sendable {
   let identifier: String
@@ -40,12 +40,9 @@ struct SyncableAccountPresentation: Sendable {
       } else {
         externalURL = nil
       }
-      // Byte-verbatim with the crypto missing-Alchemy-key hint in
-      // `SyncedAccountHeaderView` — do not reword without updating
-      // `CryptoSettingsView` too.
       missingCredentialHint =
         hasCredential
-        ? nil : "Add an Alchemy key in Crypto preferences to enable sync."
+        ? nil : "Add a Blockscout API key in crypto settings to enable sync."
     case .exchange:
       secondaryIdentifier = nil
       if let provider = account.exchangeProvider {

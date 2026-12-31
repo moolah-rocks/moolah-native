@@ -7,8 +7,13 @@ struct ProfileSessionResources: Sendable {
   let catalogDirectory: URL?
   let coinGeckoAPIKey: @Sendable () -> String?
   let alchemyAPIKey: @Sendable () -> String?
+  let blockscoutAPIKey: @Sendable () -> String?
+  let blockscoutRateLimiter: RateLimiter
+
   let removeObsoleteCredential: @Sendable () -> Void
   let rpcEndpoints: any CryptoRPCEndpointsStoring
+
+  private static let liveBlockscoutRateLimiter = RateLimiter(permitsPerSecond: 5, burstCapacity: 1)
 
   /// In-memory credentials and no public catalogues. All outbound HTTP fails before
   /// opening a socket; suitable for previews and isolated session fixtures.
@@ -20,6 +25,8 @@ struct ProfileSessionResources: Sendable {
       catalogDirectory: nil,
       coinGeckoAPIKey: { nil },
       alchemyAPIKey: { nil },
+      blockscoutAPIKey: { nil },
+      blockscoutRateLimiter: RateLimiter(permitsPerSecond: 5, burstCapacity: 1),
       removeObsoleteCredential: {},
       rpcEndpoints: InMemoryCryptoRPCEndpointsStore())
   }
@@ -30,6 +37,8 @@ struct ProfileSessionResources: Sendable {
       catalogDirectory: catalogDirectory,
       coinGeckoAPIKey: coinGeckoAPIKey,
       alchemyAPIKey: alchemyAPIKey,
+      blockscoutAPIKey: blockscoutAPIKey,
+      blockscoutRateLimiter: blockscoutRateLimiter,
       removeObsoleteCredential: removeObsoleteCredential,
       rpcEndpoints: rpcEndpoints)
   }
@@ -40,6 +49,8 @@ struct ProfileSessionResources: Sendable {
       catalogDirectory: URL.moolahScopedApplicationSupport.appending(path: "InstrumentRegistry"),
       coinGeckoAPIKey: { ProfileSession.resolveCoinGeckoApiKey() },
       alchemyAPIKey: { ProfileSession.resolveAlchemyApiKey() },
+      blockscoutAPIKey: { ProfileSession.resolveBlockscoutApiKey() },
+      blockscoutRateLimiter: liveBlockscoutRateLimiter,
       removeObsoleteCredential: {
         KeychainStore(
           service: KeychainServices.apiKeys,

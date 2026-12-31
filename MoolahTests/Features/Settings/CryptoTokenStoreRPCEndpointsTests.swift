@@ -76,6 +76,9 @@ import Testing
         alchemyKeyStore: KeychainStore(
           service: "com.moolah.test.rpc-endpoints-alchemy.\(UUID().uuidString)",
           account: "alchemy", synchronizable: false),
+        blockscoutKeyStore: KeychainStore(
+          service: "com.moolah.test.rpc-endpoints-blockscout.\(UUID().uuidString)",
+          account: "blockscout"),
         rpcEndpointsStore: overrideStore ?? endpointsStore)
       return (store, keychain)
     }

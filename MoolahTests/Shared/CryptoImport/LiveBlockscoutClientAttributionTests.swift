@@ -4,7 +4,7 @@ import Testing
 
 @testable import Moolah
 
-@Suite("LiveBlockscoutClient provider attribution")
+@Suite("LiveBlockscoutClient provider attribution", .serialized)
 struct LiveBlockscoutClientAttributionTests {
   private func makeFailingClient() -> LiveBlockscoutClient {
     let config = URLSessionConfiguration.ephemeral
@@ -16,7 +16,8 @@ struct LiveBlockscoutClientAttributionTests {
     }
     BlockscoutAttributionURLProtocolStub.lastRequest = nil
     return LiveBlockscoutClient(
-      session: session, rateLimiter: RateLimiter(permitsPerSecond: 1_000))
+      session: session, apiKeyProvider: { "proapi_test" },
+      rateLimiter: RateLimiter(permitsPerSecond: 1_000))
   }
 
   @Test("A network failure from nativeTransactions is attributed to .blockExplorer")
@@ -52,9 +53,7 @@ struct LiveBlockscoutClientAttributionTests {
 /// its own static handler state so it cannot race `BlockscoutURLProtocolStub`
 /// (used by the separate, `.serialized` `LiveBlockscoutClientTests` suite) or
 /// any other suite's stub when Swift Testing runs suites in parallel. This
-/// suite is not `.serialized`, so its two tests can run concurrently against
-/// each other; both assign the handler before invoking the client and neither
-/// reads the other's assignment, so that's safe without further locking.
+/// suite is serialized to isolate its mutable stub state.
 private class BlockscoutAttributionURLProtocolStub: URLProtocol {
   nonisolated(unsafe) static var requestHandler:
     (@Sendable (URLRequest) throws -> (HTTPURLResponse, Data))?

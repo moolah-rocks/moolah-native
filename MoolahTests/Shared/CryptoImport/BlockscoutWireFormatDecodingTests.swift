@@ -62,6 +62,17 @@ struct BlockscoutWireFormatDecodingTests {
     #expect(page.nextPageParams?.blockNumber == 21_298_374)
   }
 
+  @Test(arguments: ["{}", #"{"items":null}"#])
+  func missingItemsIsMalformed(json: String) {
+    let data = Data(json.utf8)
+    #expect(throws: DecodingError.self) {
+      try JSONDecoder().decode(BlockscoutTransactionsPage.self, from: data)
+    }
+    #expect(throws: DecodingError.self) {
+      try JSONDecoder().decode(BlockscoutInternalTxPage.self, from: data)
+    }
+  }
+
   @Test
   func missingNextPageParamsDecodesAsNil() throws {
     let json = Data(#"{"items":[],"next_page_params":null}"#.utf8)

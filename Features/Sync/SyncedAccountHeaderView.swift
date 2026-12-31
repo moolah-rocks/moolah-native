@@ -32,7 +32,7 @@ struct SyncedAccountHeaderView: View {
   let syncStore: SyncedAccountStore
 
   /// Token stores used once (in `.task`) to compute `hasCredential`.
-  /// Crypto reads the Alchemy key off `CryptoTokenStore`; exchange
+  /// Crypto reads the Blockscout key off `CryptoTokenStore`; exchange
   /// reads the per-account token off `ExchangeTokenStore`.
   let cryptoTokenStore: CryptoTokenStore?
   let exchangeTokenStore: ExchangeTokenStore
@@ -49,18 +49,11 @@ struct SyncedAccountHeaderView: View {
   /// `@MainActor` for the same reason as `copyToPasteboard`.
   let openExternalURL: @MainActor (URL) -> Void
 
-  /// Credential presence (Alchemy key / exchange token). Read once via
-  /// `.task(id:)` — never in `body` (the keychain lookup would
-  /// otherwise fire on every render/scroll frame). Defaults to `true`
-  /// so the header doesn't flash a "missing credential" state before
-  /// the task runs, and matches the optimistic-on-keychain-error intent.
+  /// Read credentials on appearance, key changes and scene activation.
   @State private var hasCredential = true
+  @Environment(\.scenePhase) private var scenePhase
 
-  /// Whether the Option (⌥) key is currently held. macOS-only — iOS has
-  /// no modifier keys to hold, so this stays permanently `false` there
-  /// and the sync button keeps its plain, non-toggling behaviour.
-  /// Tracked live (not just at tap time) so the button's label updates
-  /// the instant the user presses/releases Option, before they click.
+  /// Tracks the live Option modifier on macOS.
   #if os(macOS)
     @State private var optionHeld = false
   #endif
@@ -79,6 +72,13 @@ struct SyncedAccountHeaderView: View {
     self.exchangeTokenStore = exchangeTokenStore
     self.copyToPasteboard = copyToPasteboard
     self.openExternalURL = openExternalURL
+  }
+
+  private func refreshCredential() {
+    hasCredential = SyncedAccountHeaderLogic.hasCredential(
+      for: account,
+      cryptoTokenStore: cryptoTokenStore,
+      exchangeTokenStore: exchangeTokenStore)
   }
 
   private var address: String { account.walletAddress ?? "" }
@@ -133,11 +133,10 @@ struct SyncedAccountHeaderView: View {
     .background(.regularMaterial)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier(UITestIdentifiers.WalletAccountHeader.container)
-    .task(id: account.id) {
-      hasCredential = SyncedAccountHeaderLogic.hasCredential(
-        for: account,
-        cryptoTokenStore: cryptoTokenStore,
-        exchangeTokenStore: exchangeTokenStore)
+    .task(id: account.id) { refreshCredential() }
+    .onChange(of: cryptoTokenStore?.blockscoutKeyRevision) { refreshCredential() }
+    .onChange(of: scenePhase) {
+      if scenePhase == .active { refreshCredential() }
     }
   }
 }

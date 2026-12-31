@@ -2,7 +2,7 @@
 import SwiftUI
 
 /// Crypto preferences tab. Surfaces every user-facing control for the
-/// wallet auto-import: Alchemy API key, CoinGecko API key, the list of
+/// wallet auto-import: Alchemy, Blockscout and CoinGecko API keys, the list of
 /// registered tokens, and the Discovered Tokens inbox and Spam tokens
 /// management views.
 ///
@@ -25,6 +25,7 @@ struct CryptoSettingsView: View {
   // local UI state. Not part of the public surface.
   @State var coinGeckoApiKeyInput = ""
   @State var alchemyApiKeyInput = ""
+  @State var blockscoutApiKeyInput = ""
   @State var showAddToken = false
   @State var rpcEndpointInput = ""
 
@@ -41,6 +42,7 @@ struct CryptoSettingsView: View {
   var body: some View {
     Form {
       alchemyApiKeySection
+      blockscoutApiKeySection
       tokenInboxNavigationSection
       tokenListSection
       coinGeckoApiKeySection
@@ -97,7 +99,7 @@ struct CryptoSettingsView: View {
             .textSelection(.enabled)
         }
         Text(
-          "Required to auto-import on-chain transactions for crypto wallet accounts. "
+          "Used to import token transfers and read on-chain data. "
             + "A free Alchemy key is sufficient for personal use."
         )
       }

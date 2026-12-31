@@ -121,34 +121,37 @@
   <p>The synced-account header at the top of a Crypto Wallet or Exchange account shows a caption explaining why. Match the caption to the section below.</p>
 
   <h2>The API key or token is missing</h2>
-  <p>For a wallet, the caption reads <strong>Add an Alchemy API key to enable sync</strong>. For a Coinstash exchange account, it reads <strong>Add your read-only API token to sync</strong>.</p>
+  <p>For a wallet that needs a Blockscout key, the caption reads <strong>Add a Blockscout API key in crypto settings to enable sync</strong>. For a Coinstash exchange account, it reads <strong>Add your read-only API token to sync</strong>.</p>
   <p>For a crypto wallet:</p>
   <ol>
-    <li>Open <strong>Settings &gt; Crypto Tokens</strong>.</li>
-    <li>Paste your Alchemy API key. (On Mac, the inline hint links straight to this screen.)</li>
+    <li>Open <strong>Settings &gt; Crypto</strong> on Mac or <strong>Settings &gt; Crypto Tokens</strong> on iPhone and iPad.</li>
+    <li>Paste your Blockscout API key in the Blockscout section and select <strong>Save</strong>. (On Mac, the inline hint links to preferences.)</li>
   </ol>
   <p>For an exchange account:</p>
   <ol>
     <li>Open the account.</li>
     <li>Choose <strong>Edit Account</strong> and paste your read-only Coinstash API token.</li>
   </ol>
-  <p>Sync starts on its own once the key or token is saved.</p>
+  <p>After saving the key or token, select <strong>Sync now</strong> in the account header to retry.</p>
 
   <h2>The provider rejected the key or token</h2>
-  <p>The caption reads <strong>Alchemy rejected the API key</strong> or <strong>Coinstash rejected the API token</strong>. The credential was valid at some point but isn't accepted now. It may have been revoked, hit a plan limit, or been edited by mistake.</p>
-  <p>Sign in to your Alchemy or Coinstash account on the web and regenerate the key or token. Paste the new value into Moolah the same way you added the original.</p>
+  <p>The caption reads <strong>Blockscout rejected the API key</strong>, <strong>Alchemy rejected the API key</strong> or <strong>Coinstash rejected the API token</strong>. The credential may have expired, been revoked or been entered incorrectly.</p>
+  <p>Sign in to your Blockscout, Alchemy or Coinstash account on the web and regenerate the key or token. Paste the new value into Moolah the same way you added the original.</p>
   <p>For Coinstash, make sure the token is <strong>read-only</strong>. Moolah doesn't need trading permissions.</p>
 
   <h2>The provider rate-limited the request</h2>
-  <p>The caption reads <strong>Alchemy rate-limited. Retry in N min.</strong> or its Coinstash equivalent. You've hit the provider's request quota — usually a free-tier limit.</p>
+  <p>The caption reads <strong>Alchemy rate-limited. Retry in N min.</strong> or the equivalent for Blockscout or Coinstash. You've hit the provider's request quota — usually a free-tier limit.</p>
   <p>Wait the displayed time and Moolah retries on its own. If you hit the limit often, consider upgrading your plan with the provider, or sync fewer wallets at once.</p>
 
+  <h2>Blockscout plan or credit limit</h2>
+  <p>If the caption asks you to check your Blockscout plan and remaining credits, open the Blockscout developer portal. Free credits reset daily. Base requires a paid plan.</p>
+
   <h2>Network error from the provider</h2>
-  <p>The caption reads <strong>Alchemy network error</strong> followed by a short detail. The request never reached the provider.</p>
+  <p>The caption names the provider and includes <strong>network error</strong> followed by a short detail. Moolah couldn't get a usable response from the provider.</p>
   <p>Check your connection. If you're on a VPN or restrictive network, the provider's endpoint may be blocked. Try again once you're back on a normal connection, or select <strong>Sync now</strong> in the account header to retry.</p>
 
   <h2>Malformed response from the provider</h2>
-  <p>The caption reads <strong>Alchemy returned a malformed response</strong> with a stage in brackets. The request got through but the reply didn't make sense to Moolah. This is on the provider's side.</p>
+  <p>The caption names the provider (such as Blockscout or Alchemy), reports a malformed response and includes a stage in brackets. The request got through but the reply didn't make sense to Moolah. This is on the provider's side.</p>
   <p>Select <strong>Sync now</strong> after a few minutes. If it keeps happening, note the stage name from the caption and report it using the link at the end of this article.</p>
 
   <h2>The status says Never synced</h2>

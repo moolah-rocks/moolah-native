@@ -18,7 +18,7 @@ struct SyncedAccountHeaderScreen {
   /// the element does not appear — indicating either the header is absent,
   /// `errorCaption` is `nil`, or `hasCredential` evaluated to `false`
   /// (which causes the missing-credential hint to render in its place;
-  /// seed an Alchemy credential via the `walletHeaderSyncError` seed
+  /// seed a Blockscout credential via the `walletHeaderSyncError` seed
   /// infrastructure to keep this element stable).
   func expectErrorCaptionVisible(timeout: TimeInterval = 10) {
     Trace.record(#function)
@@ -30,7 +30,7 @@ struct SyncedAccountHeaderScreen {
           + "a seeded sync error. "
           + "Check that SyncedAccountHeaderView renders errorCaptionView for a crypto account "
           + "whose wallet_sync_state has a non-nil lastErrorJson and whose hasCredential "
-          + "evaluates to true (the .walletHeaderSyncError seed injects an Alchemy key via "
+          + "evaluates to true (the .walletHeaderSyncError seed injects a Blockscout key via "
           + "launchEnvironment so the .task result is true).")
     }
   }

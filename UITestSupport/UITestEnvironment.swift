@@ -30,6 +30,8 @@ public enum UITestEnvironment {
   /// not available).
   public static let alchemyKeyPresent = "MOOLAH_UI_TEST_ALCHEMY_KEY_PRESENT"
 
+  public static let blockscoutKeyPresent = "MOOLAH_UI_TEST_BLOCKSCOUT_KEY_PRESENT"
+
   /// Set to `"1"` when `CryptoTokenStore.probeEndpoints()` should treat
   /// every configured custom RPC endpoint as reachable on chain 1
   /// (Ethereum) instead of issuing a live `eth_chainId` JSON-RPC call.

@@ -17,8 +17,7 @@ struct BlockscoutTransactionsPage: Decodable, Sendable {
 extension BlockscoutTransactionsPage {
   init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: BlockscoutPageCodingKeys.self)
-    self.items =
-      try container.decodeIfPresent([BlockscoutTransaction].self, forKey: .items) ?? []
+    self.items = try container.decode([BlockscoutTransaction].self, forKey: .items)
     self.nextPageParams = try container.decodeIfPresent(
       BlockscoutPageParams.self, forKey: .nextPageParams)
   }
@@ -26,6 +25,11 @@ extension BlockscoutTransactionsPage {
 
 /// One page of `/api/v2/addresses/{address}/internal-transactions`.
 struct BlockscoutInternalTxPage: Decodable, Sendable {
+  struct Metadata: Decodable, Sendable {
+    let status: Int
+  }
+
+  let meta: Metadata?
   let items: [BlockscoutInternalTx]
   let nextPageParams: BlockscoutPageParams?
 }
@@ -33,8 +37,8 @@ struct BlockscoutInternalTxPage: Decodable, Sendable {
 extension BlockscoutInternalTxPage {
   init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: BlockscoutPageCodingKeys.self)
-    self.items =
-      try container.decodeIfPresent([BlockscoutInternalTx].self, forKey: .items) ?? []
+    self.meta = try container.decodeIfPresent(Metadata.self, forKey: .meta)
+    self.items = try container.decode([BlockscoutInternalTx].self, forKey: .items)
     self.nextPageParams = try container.decodeIfPresent(
       BlockscoutPageParams.self, forKey: .nextPageParams)
   }
@@ -42,6 +46,7 @@ extension BlockscoutInternalTxPage {
 
 private enum BlockscoutPageCodingKeys: String, CodingKey {
   case items
+  case meta
   case nextPageParams = "next_page_params"
 }
 

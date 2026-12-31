@@ -121,10 +121,18 @@
   <p>Configure how Moolah prices the tokens in your wallets, review new tokens as they appear, and keep junk off your balances.</p>
 
   <h2>Where to find it</h2>
-  <p>Open <strong>Settings &gt; Crypto Tokens</strong>. The same screen handles three closely-related jobs. You enable on-chain sync, decide which tokens are priced, and deal with unfamiliar tokens that turn up in any wallet's history.</p>
+  <p>Open <strong>Settings &gt; Crypto</strong> on Mac or <strong>Settings &gt; Crypto Tokens</strong> on iPhone and iPad. The same screen handles three closely-related jobs. You enable on-chain sync, decide which tokens are priced, and deal with unfamiliar tokens that turn up in any wallet's history.</p>
 
-  <h2>Enable sync with your Alchemy key</h2>
-  <p>Crypto wallet sync needs an Alchemy API key — without one, none of the wallets sync. The key is yours; Moolah queries Alchemy directly from your device.</p>
+  <h2>Enable sync with your Blockscout key</h2>
+  <p>Crypto wallet sync requires a Blockscout API key to import native ETH activity and gas fees. A free key covers Ethereum and OP Mainnet. Base requires a paid plan.</p>
+  <ol>
+    <li>In the <strong>Blockscout</strong> section, select <strong>Get a Blockscout API key</strong> to create a key, or use an existing key from the Blockscout developer portal.</li>
+    <li>Paste your key into the <strong>Blockscout API Key</strong> field, then select <strong>Save</strong>.</li>
+  </ol>
+  <p>To replace your key, select <strong>Remove</strong>, then paste and save the new one.</p>
+
+  <h2>Optional: add your Alchemy key</h2>
+  <p>Alchemy provides indexed token transfers and other on-chain data. Without an Alchemy key or a custom RPC endpoint, Moolah uses a public RPC node.</p>
   <ol>
     <li>In the <strong>Alchemy</strong> section, paste your API key into the <strong>API Key</strong> field.</li>
     <li>Select <strong>Save</strong>.</li>
@@ -165,7 +173,7 @@
   <p>To show spam transactions in lists for a one-off check, on Mac choose <strong>View &gt; Show Spam Transactions</strong>. On iOS, use the <strong>Show Spam</strong> toggle in the sidebar.</p>
 
   <h2>Result</h2>
-  <p>Your wallets sync against your own Alchemy key. The tokens you care about are priced. New arrivals queue up in Discovered Tokens for review, and scam tokens stay out of your balances.</p>
+  <p>Your wallets sync using your Blockscout key and your configured on-chain data provider. The tokens you care about are priced. New arrivals queue up in Discovered Tokens for review, and scam tokens stay out of your balances.</p>
 
   <h2>Related</h2>
   <ul>

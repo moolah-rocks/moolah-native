@@ -40,7 +40,9 @@ struct SyncedAccountStoreGlobalErrorTests {
     let alchemy: RecordingAlchemyClientStub
   }
 
-  private func makeStore() throws -> Fixture {
+  private func makeStore(
+    blockExplorer: any BlockExplorerClient = BlockExplorerTestDoubles.empty
+  ) throws -> Fixture {
     let (backend, database) = try TestBackend.create()
     let alchemy = RecordingAlchemyClientStub()
     alchemy.setTransfersResponse(.transfers([]))
@@ -51,7 +53,7 @@ struct SyncedAccountStoreGlobalErrorTests {
     let checkpoints = InMemoryWalletSyncCheckpointRepository()
     let walletSyncEngine = WalletSyncEngine(
       alchemy: alchemy,
-      blockExplorer: BlockExplorerTestDoubles.empty,
+      blockExplorer: blockExplorer,
       discovery: discovery,
       walletSyncState: backend.walletSyncState,
       checkpoints: checkpoints,
@@ -306,5 +308,36 @@ struct SyncedAccountStoreGlobalErrorTests {
     // The crypto failure drives the (Alchemy) banner; the exchange
     // failure is scoped out.
     #expect(fixture.store.globalError == .invalidApiKey)
+  }
+}
+
+extension SyncedAccountStoreGlobalErrorTests {
+  @Test
+  func missingBlockscoutKeyPreservesSyncCheckpoint() async throws {
+    let fixture = try makeStore(
+      blockExplorer: LiveBlockscoutClient(
+        session: ProfileSessionResources.disconnected.networking.underlyingSession,
+        apiKeyProvider: { nil }, rateLimiter: RateLimiter(permitsPerSecond: 100)))
+    let account = seedCryptoAccount(in: fixture.database)
+    let prior = WalletSyncState(
+      id: account.id, lastSyncedBlockNumber: 123,
+      lastSyncedAt: .distantPast, lastError: nil)
+    try await fixture.backend.walletSyncState.save(prior)
+    await fixture.store.loadInitialState()
+    await fixture.store.syncStaleAccounts()
+    let state = try #require(try await fixture.backend.walletSyncState.load(accountId: account.id))
+    #expect(state.lastSyncedBlockNumber == prior.lastSyncedBlockNumber)
+    #expect(state.lastSyncedAt == prior.lastSyncedAt)
+    #expect(state.lastError == .missingApiKey.attributed(to: .blockExplorer))
+    #expect(fixture.store.globalError == nil)
+  }
+
+  @Test(arguments: [WalletSyncError.missingApiKey, .invalidApiKey])
+  func blockscoutKeyErrorsDoNotRaiseAlchemyBanner(error: WalletSyncError) throws {
+    let fixture = try makeStore()
+    fixture.store.updateGlobalError(from: [
+      .failed(UUID(), error.attributed(to: .blockExplorer), .crypto)
+    ])
+    #expect(fixture.store.globalError == nil)
   }
 }

@@ -5,8 +5,8 @@ import Foundation
 ///
 /// Covers Ethereum, OP Mainnet, and Base. Extending to other EVM chains
 /// (Arbitrum, Avalanche, …) is purely additive — add a new entry to `all`.
-/// Polygon is not supported because it has no first-party public Blockscout
-/// instance; existing Polygon accounts degrade gracefully via the
+/// Polygon is outside the supported chain set; existing Polygon accounts
+/// degrade gracefully via the
 /// `ChainConfig.config(for:) == nil → skipped` path.
 struct ChainConfig: Sendable, Hashable {
   /// EVM chain identifier (e.g. 1 for Ethereum mainnet).
@@ -40,14 +40,6 @@ struct ChainConfig: Sendable, Hashable {
   /// Block-explorer base URL (no trailing slash). Used by
   /// `BlockExplorerLink` to render outbound transaction links.
   let blockExplorerBaseURL: URL
-
-  /// Blockscout public-instance API base URL (no trailing slash), e.g.
-  /// `https://eth.blockscout.com`. Used by `LiveBlockscoutClient` for the
-  /// `/api/v2/addresses/{address}/transactions` and
-  /// `/internal-transactions` endpoints. Every supported chain has a
-  /// first-party public Blockscout instance; Polygon does not, which is
-  /// why it is not a supported chain.
-  let blockscoutAPIBaseURL: URL
 
   /// Default public JSON-RPC endpoint (dRPC's keyless `<chain>.drpc.org`
   /// public nodes), used for direct on-chain calls that don't go through
@@ -101,7 +93,6 @@ extension ChainConfig {
     supportsInternalTransfers: false,
     chargesL1DataFee: false,
     blockExplorerBaseURL: requireURL("https://etherscan.io"),
-    blockscoutAPIBaseURL: requireURL("https://eth.blockscout.com"),
     defaultRPCURL: requireURL("https://eth.drpc.org"),
     earliestScannableBlock: 1,
     displayName: "Ethereum"
@@ -122,10 +113,6 @@ extension ChainConfig {
     supportsInternalTransfers: false,
     chargesL1DataFee: true,
     blockExplorerBaseURL: requireURL("https://optimistic.etherscan.io"),
-    // Optimism's Blockscout instance was rehosted: optimism.blockscout.com
-    // now 301-redirects every path to explorer.optimism.io. Point directly
-    // at the canonical host (Ethereum/Base still use *.blockscout.com).
-    blockscoutAPIBaseURL: requireURL("https://explorer.optimism.io"),
     defaultRPCURL: requireURL("https://optimism.drpc.org"),
     // Bedrock fork activation (2023-06-06). Pre-Bedrock OVM history has no
     // scannable ERC-20 Transfer logs and is unavailable on pruned nodes.
@@ -148,7 +135,6 @@ extension ChainConfig {
     supportsInternalTransfers: false,
     chargesL1DataFee: true,
     blockExplorerBaseURL: requireURL("https://basescan.org"),
-    blockscoutAPIBaseURL: requireURL("https://base.blockscout.com"),
     defaultRPCURL: requireURL("https://base.drpc.org"),
     // Base launched post-Bedrock, so its full history is scannable; genesis
     // (block 0) carries no logs, so the scan starts at block 1.

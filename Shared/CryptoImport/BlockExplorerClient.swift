@@ -4,11 +4,10 @@ import OSLog
 import os
 
 /// Block-explorer source for native-ETH enumeration. Blockscout's
-/// public API is indexed by *transaction* (and exposes
+/// API is indexed by *transaction* (and exposes
 /// contract-internal transfers), so unlike Alchemy's Transfer-log
 /// index it surfaces zero-value / `approve()` / failed signed txs
-/// (#919) and OP-stack internal ETH credits (#918). No API key — the
-/// public instances are unauthenticated.
+/// (#919) and OP-stack internal ETH credits (#918).
 protocol BlockExplorerClient: Sendable {
   /// Every transaction touching `walletAddress` (as `from` or `to`),
   /// newest-first, paginated until the cursor is absent or a page
@@ -26,10 +25,11 @@ protocol BlockExplorerClient: Sendable {
   ) async throws -> [BlockscoutInternalTx]
 }
 
-/// Live `BlockExplorerClient` over Blockscout's public v2 REST API.
-/// `Sendable` struct with no mutable state — mirrors `LiveAlchemyClient`.
+/// Live `BlockExplorerClient` over Blockscout's authenticated v2 REST API.
+/// Resolves the current API key for every HTTP attempt, including retries.
 struct LiveBlockscoutClient: Sendable {
   private let session: URLSession
+  private let apiKeyProvider: @Sendable () -> String?
   private let rateLimiter: RateLimiter
   private let retryPolicy: HTTPRetryPolicy
   private let sleeper: @Sendable (TimeInterval) async throws -> Void
@@ -37,6 +37,7 @@ struct LiveBlockscoutClient: Sendable {
 
   init(
     session: URLSession = APIHTTPSession.shared,
+    apiKeyProvider: @escaping @Sendable () -> String?,
     rateLimiter: RateLimiter,
     retryPolicy: HTTPRetryPolicy = HTTPRetryPolicy(
       honorsRetryAfterInPlace: true),
@@ -45,6 +46,7 @@ struct LiveBlockscoutClient: Sendable {
     }
   ) {
     self.session = session
+    self.apiKeyProvider = apiKeyProvider
     self.rateLimiter = rateLimiter
     self.retryPolicy = retryPolicy
     self.sleeper = sleeper
@@ -98,7 +100,6 @@ struct LiveBlockscoutClient: Sendable {
       // Explicit per-iteration cancellation check (don't rely on the rate limiter's).
       try Task.checkCancellation()
       if let pageParams, !seenCursors.insert(pageParams).inserted { break }
-      try await rateLimiter.acquire()
       let request = try buildRequest(
         chain: chain,
         walletAddress: walletAddress,
@@ -108,6 +109,8 @@ struct LiveBlockscoutClient: Sendable {
       let page: Page
       do {
         page = try config.decode(data)
+      } catch let error as WalletSyncError {
+        throw error
       } catch {
         logger.error(
           "Blockscout \(config.stage, privacy: .public) decode failed for chain \(chain.chainId, privacy: .public): \(error.localizedDescription, privacy: .public)"
@@ -133,14 +136,10 @@ struct LiveBlockscoutClient: Sendable {
     pathSuffix: String,
     pageParams: BlockscoutPageParams?
   ) throws -> URLRequest {
-    guard
-      var components = URLComponents(
-        url: chain.blockscoutAPIBaseURL, resolvingAgainstBaseURL: false)
-    else {
-      throw WalletSyncError.network(
-        underlyingDescription: "Malformed Blockscout base URL for chain \(chain.chainId)")
-    }
-    components.path = "/api/v2/addresses/\(walletAddress)/\(pathSuffix)"
+    var components = URLComponents()
+    components.scheme = "https"
+    components.host = "api.blockscout.com"
+    components.path = "/\(chain.chainId)/api/v2/addresses/\(walletAddress)/\(pathSuffix)"
     let cursorItems = pageParams?.queryItems ?? []
     components.queryItems = cursorItems.isEmpty ? nil : cursorItems
     guard let url = components.url else {
@@ -205,7 +204,15 @@ struct LiveBlockscoutClient: Sendable {
   /// the response is retryable, or a terminal `WalletSyncError` otherwise. A
   /// raw transient `URLError` propagates so the classifier can retry it.
   private func attempt(request: URLRequest, stage: String) async throws -> Data {
-    let (data, response) = try await session.data(for: request)
+    try await rateLimiter.acquire()
+    guard let key = apiKeyProvider()?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !key.isEmpty
+    else {
+      throw WalletSyncError.missingApiKey
+    }
+    var authenticated = request
+    authenticated.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+    let (data, response) = try await session.data(for: authenticated)
     try classifyBlockscout(response: response, stage: stage)
     return data
   }
@@ -223,11 +230,6 @@ struct LiveBlockscoutClient: Sendable {
     switch http.statusCode {
     case 200...299:
       return
-    case 401, 403:
-      logger.error(
-        "Blockscout \(stage, privacy: .public): HTTP 401/403 (public API expects no auth)"
-      )
-      throw WalletSyncError.network(underlyingDescription: "HTTP 401/403")
     case 429, 418:
       if retryPolicy.honorsRetryAfterInPlace, let wait = retryAfter,
         wait <= retryPolicy.maxRateLimitWait
@@ -250,13 +252,22 @@ struct LiveBlockscoutClient: Sendable {
     case 500...599:
       throw HTTPRetrySignal(retryAfter: nil)
     default:
-      logger.error(
-        "Blockscout \(stage, privacy: .public): HTTP \(http.statusCode, privacy: .public)"
-      )
-      throw WalletSyncError.network(
-        underlyingDescription: "HTTP \(http.statusCode)")
+      throw terminalHTTPError(status: http.statusCode, stage: stage)
     }
   }
+
+  private func terminalHTTPError(status: Int, stage: String) -> WalletSyncError {
+    logger.error("Blockscout \(stage, privacy: .public): HTTP \(status, privacy: .public)")
+    switch status {
+    case 401, 403:
+      return .invalidApiKey
+    case 402:
+      return .network(underlyingDescription: "Check your Blockscout plan and remaining credits")
+    default:
+      return .network(underlyingDescription: "HTTP \(status)")
+    }
+  }
+
 }
 
 extension LiveBlockscoutClient: BlockExplorerClient {
@@ -289,7 +300,16 @@ extension LiveBlockscoutClient: BlockExplorerClient {
         config: PaginateConfig(
           pathSuffix: "internal-transactions",
           stage: "blockscout.internalTransactions",
-          decode: { try JSONDecoder().decode(BlockscoutInternalTxPage.self, from: $0) },
+          decode: { data in
+            let page = try JSONDecoder().decode(BlockscoutInternalTxPage.self, from: data)
+            if page.meta?.status == 2 {
+              throw WalletSyncError.providerError(
+                stage: "blockscout.internalTransactions",
+                code: 2,
+                message: "Internal transactions are still being indexed. Retry shortly.")
+            }
+            return page
+          },
           items: { $0.items },
           cursor: { $0.nextPageParams },
           blockNumber: { $0.blockNumber }))

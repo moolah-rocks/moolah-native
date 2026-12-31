@@ -306,7 +306,9 @@ extension SyncedAccountStore {
     var sawMissing = false
     var sawInvalid = false
     for result in results {
-      if case let .failed(_, error, accountType) = result, accountType == .crypto {
+      if case let .failed(_, error, accountType) = result, accountType == .crypto,
+        error.provider == nil || error.provider == .alchemy
+      {
         // Match `.kind`, not the whole value: production errors are
         // stamped with a `provider`, so a whole-value match against the
         // unattributed `.missingApiKey` factory would never fire.

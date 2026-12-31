@@ -176,15 +176,15 @@ public enum UITestSeed: String, CaseIterable, Sendable {
 }
 
 extension UITestSeed {
-  /// `true` when the app should treat an Alchemy API key as present
-  /// (`CryptoTokenStore.hasAlchemyApiKey == true`) for this seed.
+  /// `true` when the app should treat a Blockscout API key as present
+  /// (`CryptoTokenStore.hasBlockscoutApiKey == true`) for this seed.
   ///
-  /// The harness sets `UITestEnvironment.alchemyKeyPresent` in
+  /// The harness sets `UITestEnvironment.blockscoutKeyPresent` in
   /// `launchEnvironment` rather than writing to the system keychain.
   /// Keychain writes use `SecItemAdd`, which can trigger an interactive
   /// authorization dialog in headless CI environments and cause the
   /// app to hang — passing the signal via an env var avoids that entirely.
-  public var needsAlchemyKeyPresent: Bool {
+  public var needsBlockscoutKeyPresent: Bool {
     switch self {
     case .walletHeaderSyncError:
       return true
