@@ -23,6 +23,8 @@ struct ProfileSessionCatalogIntegrationTests {
         catalogDirectory: root,
         coinGeckoAPIKey: { nil },
         alchemyAPIKey: { nil },
+        blockscoutAPIKey: { nil },
+        blockscoutRateLimiter: RateLimiter(permitsPerSecond: 5),
         removeObsoleteCredential: {},
         rpcEndpoints: InMemoryCryptoRPCEndpointsStore()),
       profile: profile,

@@ -27,14 +27,14 @@ extension UITestIdentifiers {
     public static let lastSynced = "wallet.header.lastSynced"
 
     /// "Sync now" button. Disabled while the account is in-flight or
-    /// when no Alchemy API key is configured.
+    /// when no Blockscout API key is configured.
     public static let syncButton = "wallet.header.syncNow"
 
     /// Inline error caption shown when the most recent sync attempt
     /// failed (`WalletSyncState.lastError != nil`).
     public static let errorCaption = "wallet.header.errorCaption"
 
-    /// Inline hint container shown when no Alchemy API key is
+    /// Inline hint container shown when no Blockscout API key is
     /// configured. Sentinel for "the wallet header is in
     /// disabled-because-no-key mode".
     public static let missingApiKeyHint = "wallet.header.missingApiKeyHint"

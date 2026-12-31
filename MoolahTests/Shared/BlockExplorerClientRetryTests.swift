@@ -86,6 +86,7 @@ struct BlockExplorerClientRetryTests {
     BlockscoutRetryStubURLProtocol.script = script
     let client = LiveBlockscoutClient(
       session: makeSession(),
+      apiKeyProvider: { "proapi_test" },
       rateLimiter: RateLimiter(permitsPerSecond: 1000),
       retryPolicy: HTTPRetryPolicy(),
       sleeper: { _ in })
@@ -104,6 +105,7 @@ struct BlockExplorerClientRetryTests {
     BlockscoutRetryStubURLProtocol.script = script
     let client = LiveBlockscoutClient(
       session: makeSession(),
+      apiKeyProvider: { "proapi_test" },
       rateLimiter: RateLimiter(permitsPerSecond: 1000),
       retryPolicy: HTTPRetryPolicy(honorsRetryAfterInPlace: true),
       sleeper: { _ in })
@@ -124,6 +126,7 @@ struct BlockExplorerClientRetryTests {
     BlockscoutRetryStubURLProtocol.script = script
     let client = LiveBlockscoutClient(
       session: makeSession(),
+      apiKeyProvider: { "proapi_test" },
       rateLimiter: RateLimiter(permitsPerSecond: 1000),
       retryPolicy: HTTPRetryPolicy(honorsRetryAfterInPlace: true),
       sleeper: { _ in })
@@ -143,6 +146,7 @@ struct BlockExplorerClientRetryTests {
     BlockscoutRetryStubURLProtocol.script = script
     let client = LiveBlockscoutClient(
       session: makeSession(),
+      apiKeyProvider: { "proapi_test" },
       rateLimiter: RateLimiter(permitsPerSecond: 1000),
       retryPolicy: HTTPRetryPolicy(),
       sleeper: { _ in })
@@ -159,6 +163,7 @@ struct BlockExplorerClientRetryTests {
     BlockscoutRetryStubURLProtocol.script = script
     let client = LiveBlockscoutClient(
       session: makeSession(),
+      apiKeyProvider: { "proapi_test" },
       rateLimiter: RateLimiter(permitsPerSecond: 1000),
       retryPolicy: HTTPRetryPolicy(),
       sleeper: { _ in })
@@ -180,6 +185,7 @@ struct BlockExplorerClientRetryTests {
     BlockscoutRetryStubURLProtocol.script = script
     let client = LiveBlockscoutClient(
       session: makeSession(),
+      apiKeyProvider: { "proapi_test" },
       rateLimiter: RateLimiter(permitsPerSecond: 1000),
       retryPolicy: HTTPRetryPolicy(honorsRetryAfterInPlace: true),
       sleeper: { _ in })
@@ -207,6 +213,7 @@ struct BlockExplorerClientRetryTests {
     BlockscoutRetryStubURLProtocol.script = script
     let client = LiveBlockscoutClient(
       session: makeSession(),
+      apiKeyProvider: { "proapi_test" },
       rateLimiter: RateLimiter(permitsPerSecond: 1000),
       retryPolicy: HTTPRetryPolicy(),
       sleeper: { _ in })

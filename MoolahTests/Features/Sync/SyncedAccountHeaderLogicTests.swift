@@ -145,6 +145,18 @@ struct SyncedAccountHeaderLogicTests {
         == "Add an Alchemy API key to enable sync.")
   }
 
+  @Test
+  func blockscoutCredentialErrorNamesProvider() {
+    #expect(
+      SyncedAccountHeaderLogic.errorCaption(
+        for: .missingApiKey.attributed(to: .blockExplorer), account: cryptoAccount)
+        == "Add a Blockscout API key in crypto settings to enable sync.")
+    #expect(
+      SyncedAccountHeaderLogic.errorCaption(
+        for: .invalidApiKey.attributed(to: .blockExplorer), account: cryptoAccount)
+        == "Blockscout rejected the API key.")
+  }
+
   @Test("Crypto .invalidApiKey through a state yields the verbatim caption")
   func cryptoInvalidApiKeyCaptionViaState() {
     let state = WalletSyncState(

@@ -159,7 +159,7 @@ enum SyncedAccountHeaderLogic {
   /// locked/unavailable keychain must not nag the user with a "missing
   /// token" hint or disable Sync for a token that may well exist.
   ///
-  /// `@MainActor` because `CryptoTokenStore.hasAlchemyApiKey` is
+  /// `@MainActor` because `CryptoTokenStore.hasBlockscoutApiKey` is
   /// main-actor-isolated; the caller (`.task` on the header view) is
   /// already on the main actor.
   @MainActor
@@ -170,7 +170,7 @@ enum SyncedAccountHeaderLogic {
   ) -> Bool {
     switch account.type {
     case .crypto:
-      return cryptoTokenStore?.hasAlchemyApiKey ?? false
+      return cryptoTokenStore?.hasBlockscoutApiKey ?? false
     case .exchange:
       do { return (try exchangeTokenStore.token(for: account.id)) != nil } catch {
         Self.logger.warning(
@@ -201,14 +201,14 @@ enum SyncedAccountHeaderLogic {
   /// errors not tied to one provider) the caption falls back to the
   /// byte-identical pre-attribution strings so the `WalletAccountHeaderLogic`
   /// contract and its characterisation tests keep passing. `.missingApiKey`
-  /// stays account-type-driven even when attributed: the actionable "add a
-  /// key" instruction gains nothing from a provider prefix.
+  /// names Blockscout when attributed, preserving the legacy account-type
+  /// wording for older failures.
   static func errorCaption(
     for error: WalletSyncError, account: Account, now: Date = Date()
   ) -> String {
     switch error.kind {
     case .missingApiKey:
-      return missingApiKeyCaption(account: account)
+      return missingApiKeyCaption(provider: error.provider, account: account)
     case .invalidApiKey:
       return invalidApiKeyCaption(provider: error.provider, account: account)
     case .rateLimited(let retryAfter):
@@ -224,7 +224,10 @@ enum SyncedAccountHeaderLogic {
 }
 
 extension SyncedAccountHeaderLogic {
-  private static func missingApiKeyCaption(account: Account) -> String {
+  private static func missingApiKeyCaption(provider: SyncProvider?, account: Account) -> String {
+    if provider == .blockExplorer {
+      return "Add a Blockscout API key in crypto settings to enable sync."
+    }
     switch account.type {
     case .exchange:
       return "Add your read-only API token to sync."
@@ -237,6 +240,9 @@ extension SyncedAccountHeaderLogic {
   private static func invalidApiKeyCaption(
     provider: SyncProvider?, account: Account
   ) -> String {
+    if let provider, provider == .blockExplorer || provider == .alchemy {
+      return "\(provider.displayName) rejected the API key."
+    }
     if let provider {
       return "\(provider.displayName) rejected the API token."
     }

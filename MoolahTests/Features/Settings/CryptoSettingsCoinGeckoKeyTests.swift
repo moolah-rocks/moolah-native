@@ -46,7 +46,8 @@ struct CryptoSettingsCoinGeckoKeyTests {
       cryptoPriceService: priceService,
       conversionService: FakeConversionService.passthrough,
       apiKeyStore: coingeckoKeychain,
-      alchemyKeyStore: alchemyKeychain)
+      alchemyKeyStore: alchemyKeychain,
+      blockscoutKeyStore: KeychainStore(service: alchemyService, account: "blockscout"))
     return Fixture(store: store, coingeckoKeychain: coingeckoKeychain)
   }
 

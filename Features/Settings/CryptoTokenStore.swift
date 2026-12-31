@@ -72,7 +72,7 @@ final class CryptoTokenStore {
     subsystem: "com.moolah.app",
     category: "CryptoTokenStore")
 
-  // The two API-key keychain stores are internal (not `private`) so
+  // The API-key keychain stores are internal (not `private`) so
   // the `CryptoTokenStore+APIKeys` extension — which lives in a sibling
   // file to keep this type under the file-length limit — can read and
   // write them. The save / has / clear surface lives in that extension.
@@ -86,6 +86,11 @@ final class CryptoTokenStore {
   /// non-synced `KeychainStore` since the test runner cannot write to
   /// the synced keychain in CI.
   let alchemyKeyStore: KeychainStore
+  let blockscoutKeyStore: KeychainStore
+
+  private(set) var blockscoutKeyError: String?
+  private let blockscoutCredentialRevision: BlockscoutCredentialRevision
+  var blockscoutKeyRevision: Int { blockscoutCredentialRevision.value }
 
   /// Backing store for the custom JSON-RPC endpoint list (the "Custom
   /// RPC Endpoints" Settings section). Internal (not `private`) so the
@@ -126,7 +131,7 @@ final class CryptoTokenStore {
   var rpcProbeOverride: (@Sendable ([String]) async -> [RPCEndpointResolver.Probe])?
 
   /// Designated initialiser — accepts the keychain stores explicitly.
-  /// Production constructs both stores against the iCloud-synced
+  /// Production constructs the stores against the iCloud-synced
   /// keychain at the canonical service / account ids (see the
   /// `convenience init` below). Tests inject non-synchronisable
   /// instances since the macOS test runner cannot write to the synced
@@ -139,6 +144,8 @@ final class CryptoTokenStore {
     conversionService: any InstrumentConversionService,
     apiKeyStore: KeychainStore,
     alchemyKeyStore: KeychainStore,
+    blockscoutKeyStore: KeychainStore,
+    blockscoutCredentialRevision: BlockscoutCredentialRevision = BlockscoutCredentialRevision(),
     rpcEndpointsStore: any CryptoRPCEndpointsStoring = CryptoRPCEndpointsStore(),
     sharedStore: SharedRegistryStore? = nil,
     removeObsoleteCredential: @Sendable () -> Void = {
@@ -154,6 +161,8 @@ final class CryptoTokenStore {
     self.conversionService = conversionService
     self.apiKeyStore = apiKeyStore
     self.alchemyKeyStore = alchemyKeyStore
+    self.blockscoutKeyStore = blockscoutKeyStore
+    self.blockscoutCredentialRevision = blockscoutCredentialRevision
     self.rpcEndpointsStore = rpcEndpointsStore
     self.rpcEndpoints = rpcEndpointsStore.load()
     self.sharedStore = sharedStore
@@ -191,6 +200,11 @@ final class CryptoTokenStore {
         service: KeychainServices.apiKeys,
         account: "alchemy",
         synchronizable: true),
+      blockscoutKeyStore: KeychainStore(
+        service: KeychainServices.apiKeys,
+        account: "blockscout",
+        synchronizable: true),
+      blockscoutCredentialRevision: .shared,
       rpcEndpointsStore: rpcEndpointsStore,
       sharedStore: sharedStore,
       removeObsoleteCredential: removeObsoleteCredential)
@@ -322,6 +336,15 @@ final class CryptoTokenStore {
       logger.error("Failed to set pricing status: \(error, privacy: .public)")
       self.error = error.localizedDescription
     }
+  }
+
+  func setBlockscoutKeyError(_ error: String?) {
+    blockscoutKeyError = error
+  }
+
+  func blockscoutKeyDidChange() {
+    blockscoutCredentialRevision.advance()
+    blockscoutKeyError = nil
   }
 
   /// Internal write seam for `error`, used by `CryptoTokenStore+APIKeys`

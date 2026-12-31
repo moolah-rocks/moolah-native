@@ -11,7 +11,7 @@ import OSLog
 /// `send(request:stage:)` wraps `withRetry` with `rateLimiter.acquire()`
 /// **inside** the retried operation (as `LiveAlchemyClient` does), but HTTP
 /// status classification honours `Retry-After` **in place** for 429/5xx
-/// responses (as `LiveBlockscoutClient` does for public, unauthenticated
+/// responses (as `LiveBlockscoutClient` does for
 /// endpoints) rather than always failing to a fixed exponential backoff.
 ///
 /// `chainId()`, `blockNumber()`, `blockTimestamps(_:)` (batched),

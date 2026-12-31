@@ -29,6 +29,7 @@ import Testing
 struct CryptoSettingsAPIKeyTests {
   private struct Fixture {
     let store: CryptoTokenStore
+    let blockscoutKeychain: KeychainStore
     let alchemyKeychain: KeychainStore
     let coingeckoKeychain: KeychainStore
   }
@@ -49,16 +50,37 @@ struct CryptoSettingsAPIKeyTests {
       service: alchemyService, account: "alchemy", synchronizable: false)
     let coingeckoKeychain = KeychainStore(
       service: coingeckoService, account: "coingecko", synchronizable: false)
+    let blockscoutKeychain = KeychainStore(
+      service: "com.moolah.test.blockscout.\(UUID().uuidString)", account: "blockscout")
     let store = CryptoTokenStore(
       registry: registry,
       cryptoPriceService: priceService,
       conversionService: FakeConversionService.passthrough,
       apiKeyStore: coingeckoKeychain,
-      alchemyKeyStore: alchemyKeychain)
+      alchemyKeyStore: alchemyKeychain,
+      blockscoutKeyStore: blockscoutKeychain)
     return Fixture(
       store: store,
+      blockscoutKeychain: blockscoutKeychain,
       alchemyKeychain: alchemyKeychain,
       coingeckoKeychain: coingeckoKeychain)
+  }
+
+  @Test
+  func blockscoutKeySaveAndRemove() throws {
+    let fixture = try makeFixture()
+    defer { fixture.blockscoutKeychain.clear() }
+    #expect(!fixture.store.hasBlockscoutApiKey)
+    fixture.store.saveBlockscoutApiKey("   ")
+    #expect(!fixture.store.hasBlockscoutApiKey)
+    fixture.store.saveBlockscoutApiKey("  proapi_test  ")
+    #expect(fixture.store.hasBlockscoutApiKey)
+    #expect(try fixture.blockscoutKeychain.restoreString() == "proapi_test")
+    #expect(try fixture.alchemyKeychain.restoreString() == nil)
+    #expect(try fixture.coingeckoKeychain.restoreString() == nil)
+    fixture.store.clearBlockscoutApiKey()
+    #expect(!fixture.store.hasBlockscoutApiKey)
+    #expect(try fixture.blockscoutKeychain.restoreString() == nil)
   }
 
   // MARK: - Save / read round-trip

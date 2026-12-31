@@ -81,8 +81,8 @@ extension ProfileSession {
     // through the proxy. Falls back to local storage when no
     // coordinator is wired (preview / legacy tests).
     //
-    // `CryptoTokenStore.hasAlchemyApiKey` checks
-    // `UITestEnvironment.alchemyKeyPresent` in the launch environment
+    // `CryptoTokenStore.hasBlockscoutApiKey` checks
+    // `UITestEnvironment.blockscoutKeyPresent` in the launch environment
     // before reading the keychain, so seeds that need `hasCredential ==
     // true` (e.g. `.walletHeaderSyncError`) can signal that via env var
     // without writing to the system keychain — which can trigger

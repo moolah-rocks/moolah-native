@@ -14,7 +14,6 @@ struct ChainConfigTests {
     #expect(config.supportsInternalTransfers == false)
     #expect(config.displayName == "Ethereum")
     #expect(config.blockExplorerBaseURL.absoluteString == "https://etherscan.io")
-    #expect(config.blockscoutAPIBaseURL.absoluteString == "https://eth.blockscout.com")
     #expect(config.nativeInstrument.ticker == "ETH")
     #expect(config.nativeInstrument.chainId == 1)
     #expect(config.nativeInstrument.contractAddress == nil)
@@ -29,7 +28,6 @@ struct ChainConfigTests {
     #expect(config.supportsInternalTransfers == false)
     #expect(config.displayName == "OP Mainnet")
     #expect(config.blockExplorerBaseURL.absoluteString == "https://optimistic.etherscan.io")
-    #expect(config.blockscoutAPIBaseURL.absoluteString == "https://explorer.optimism.io")
     #expect(config.nativeInstrument.ticker == "ETH")
     #expect(config.nativeInstrument.id == "1:native")  // canonical mainnet ETH — OP native is unified to 1:native
     #expect(config.nativeInstrument.chainId == 1)  // canonical mainnet ETH — chain-of-holding is on the account, not the instrument
@@ -43,7 +41,6 @@ struct ChainConfigTests {
     #expect(config.supportsInternalTransfers == false)
     #expect(config.displayName == "Base")
     #expect(config.blockExplorerBaseURL.absoluteString == "https://basescan.org")
-    #expect(config.blockscoutAPIBaseURL.absoluteString == "https://base.blockscout.com")
     #expect(config.nativeInstrument.ticker == "ETH")
     #expect(config.nativeInstrument.id == "1:native")  // canonical mainnet ETH — Base native is unified to 1:native
     #expect(config.nativeInstrument.chainId == 1)  // canonical mainnet ETH — chain-of-holding is on the account, not the instrument

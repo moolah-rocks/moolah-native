@@ -5,6 +5,7 @@ import Security
 enum KeychainError: LocalizedError {
   case saveFailed(OSStatus)
   case readFailed(OSStatus)
+  case deletionFailed(OSStatus)
 
   /// Human-readable description that includes the underlying `OSStatus`
   /// and Apple's localised string for it. The raw status code surfaces
@@ -16,6 +17,8 @@ enum KeychainError: LocalizedError {
       return "Keychain save failed (OSStatus \(status): \(Self.message(for: status)))"
     case .readFailed(let status):
       return "Keychain read failed (OSStatus \(status): \(Self.message(for: status)))"
+    case .deletionFailed(let status):
+      return "Keychain removal failed (OSStatus \(status): \(Self.message(for: status)))"
     }
   }
 
@@ -117,8 +120,14 @@ struct KeychainStore: Sendable {
   // MARK: - Clear
 
   func clear() {
-    let query = baseQuery()
-    SecItemDelete(query as CFDictionary)
+    try? remove()
+  }
+
+  func remove() throws {
+    let status = SecItemDelete(baseQuery() as CFDictionary)
+    guard status == errSecSuccess || status == errSecItemNotFound else {
+      throw KeychainError.deletionFailed(status)
+    }
   }
 
   // MARK: - Private

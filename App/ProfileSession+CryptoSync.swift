@@ -41,6 +41,21 @@ extension ProfileSession {
     }
   }
 
+  nonisolated static func resolveBlockscoutApiKey() -> String? {
+    if ProcessInfo.processInfo.environment[UITestEnvironment.blockscoutKeyPresent] != nil {
+      return nil
+    }
+    let store = KeychainStore(
+      service: KeychainServices.apiKeys, account: "blockscout", synchronizable: true)
+    do {
+      return try store.restoreString()
+    } catch {
+      logger.error(
+        "Blockscout keychain read failed: \(error.localizedDescription, privacy: .public)")
+      return nil
+    }
+  }
+
   /// Returns the live CoinGecko API key from the keychain, or `nil` when no
   /// key is configured. `nonisolated` so the `@Sendable` key-provider closure
   /// threaded into the CoinGecko price client, token resolver, and discovery
@@ -91,8 +106,7 @@ extension ProfileSession {
   ///   limiter and client) can't fire simultaneously and trip Alchemy's
   ///   per-second burst cap — the free tier rejects the burst, not the
   ///   volume. Steady 5 req/s stays well under the sustained ceiling.
-  /// - `RateLimiter(permitsPerSecond: 5)` for Blockscout public
-  ///   unauthenticated tier (~5 req/s per IP).
+  /// - A 5 req/s de-burst limiter for the Blockscout free tier.
   /// - `LiveAlchemyClient` — same shape as `Backends/CoinGecko/CoinGeckoClient`.
   /// - `LiveBlockscoutClient` — authoritative native + internal ETH index.
   /// - `CryptoTokenDiscoveryService` — actor-coalesced registry resolver.
@@ -140,7 +154,7 @@ extension ProfileSession {
       registry: registry, resolver: cryptoPriceService, canonicalResolver: canonicalResolver)
     let walletSyncEngine = makeWalletSyncEngine(
       alchemy: chainClient,
-      blockExplorer: makeLiveBlockExplorer(),
+      blockExplorer: makeLiveBlockExplorer(resources: resources),
       discovery: discovery,
       backend: backend,
       checkpoints: backend.walletSyncCheckpoints)
@@ -226,9 +240,13 @@ extension ProfileSession {
   }
 
   @MainActor
-  private static func makeLiveBlockExplorer() -> any BlockExplorerClient {
-    // Blockscout public unauthenticated tier: ~5 req/s per IP.
-    LiveBlockscoutClient(rateLimiter: RateLimiter(permitsPerSecond: 5))
+  private static func makeLiveBlockExplorer(
+    resources: ProfileSessionResources
+  ) -> any BlockExplorerClient {
+    LiveBlockscoutClient(
+      session: resources.networking.underlyingSession,
+      apiKeyProvider: resources.blockscoutAPIKey,
+      rateLimiter: resources.blockscoutRateLimiter)
   }
 
   @MainActor
